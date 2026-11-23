@@ -2698,6 +2698,20 @@ func (h *GatewayHandler) CountTokens(c *gin.Context) {
 	setOpsSelectedAccount(c, account.ID, account.Platform)
 
 	// 转发请求（不记录使用量）
+	if account.Platform == service.PlatformAntigravity {
+		// Antigravity 没有 Anthropic 的 count_tokens 端点，改用账号 forward endpoint
+		// 的 v1internal:countTokens 计数；失败如实返回，不做本地估算兜底。
+		if h.antigravityGatewayService == nil {
+			h.errorResponse(c, http.StatusInternalServerError, "api_error", "Antigravity gateway not configured")
+			return
+		}
+		if err := h.antigravityGatewayService.CountTokens(c.Request.Context(), c, account, parsedReq); err != nil {
+			reqLog.Error("gateway.count_tokens_antigravity_failed", zap.Int64("account_id", account.ID), zap.Error(err))
+		}
+		// 上游未服务该会话，立即释放选号时注册的会话槽（客户端可能已断开，用独立 ctx）
+		h.gatewayService.ReleaseAccountSession(context.Background(), account, sessionHash)
+		return
+	}
 	if err := h.gatewayService.ForwardCountTokens(c.Request.Context(), c, account, parsedReq); err != nil {
 		reqLog.Error("gateway.count_tokens_forward_failed", zap.Int64("account_id", account.ID), zap.Error(err))
 		// 错误响应已在 ForwardCountTokens 中处理
