@@ -135,6 +135,10 @@ func IsAntigravityGemini4Model(model string) bool {
 	canonical, _ := NormalizeInboundModelID(model)
 	normalized := strings.ToLower(strings.TrimSpace(canonical))
 	normalized = strings.TrimPrefix(normalized, "models/")
+	return isAntigravityGemini4ModelNormalized(normalized)
+}
+
+func isAntigravityGemini4ModelNormalized(normalized string) bool {
 	if !strings.HasPrefix(normalized, "gemini-4-") && !strings.HasPrefix(normalized, "gemini-4.") {
 		return false
 	}
@@ -186,6 +190,11 @@ func DetectModelPlatform(model string) (string, bool) {
 	}
 
 	switch {
+	case isAntigravityGemini4ModelNormalized(normalized):
+		// Gemini 4（Argon/Carbon/Hydrogen/Neon）在当前部署只由 Antigravity 承载；
+		// 若按 gemini- 前缀判为 Gemini API，composite 分组的 detector 兜底会把请求
+		// 送进没有账号的 Gemini 平台。
+		return PlatformAntigravity, true
 	case strings.HasPrefix(normalized, "anthropic.claude-"),
 		strings.HasPrefix(normalized, "claude-"):
 		return PlatformAnthropic, true
