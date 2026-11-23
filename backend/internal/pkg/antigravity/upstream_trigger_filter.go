@@ -33,6 +33,14 @@ var defaultUpstreamTriggerPatterns = []string{
 	// also rejects this sentence with a bare 429; it carries no functional
 	// instruction, so strip it wherever it appears.
 	`(?i)You are an interactive agent that helps users with software engineering tasks\.[ \t]*`,
+	// Claude Code identity sentence. Upstream returns the same bare 429 when
+	// "You are Claude Code" appears anywhere in the system instruction (not only at
+	// the start), including the full "Anthropic's official CLI for Claude" form.
+	// Verified 2026-11-23: one occurrence + unrelated text => 429, same text
+	// without the sentence => 200; random 3KB text => 200.
+	`(?i)You are Claude Code[^.
+]*\.[ 	]*`,
+	`(?i)You are Claude Code[.,]?[ 	]*`,
 }
 
 var upstreamTriggerPatterns = compileUpstreamTriggerPatterns(os.Getenv(stripPatternsEnv))

@@ -312,19 +312,22 @@ var systemIdentityOpeners = []*regexp.Regexp{
 // leading vendor identity sentence, preserving the rest of the system block.
 // Only Antigravity forwarding should use this; native Anthropic may require attribution.
 func NeutralizeSystemIdentity(text string) string {
-	text = StripUpstreamTriggerSentences(stripClaudeAttribution(text))
+	text = stripClaudeAttribution(text)
+	// 先改写开头的厂商身份句，再删除其余触发句：上游对 "You are Claude Code"
+	// 出现在任意位置都返回 bare 429；改写后保留一个中性身份供模型参考。
 	for _, re := range systemIdentityOpeners {
 		if loc := re.FindStringIndex(text); loc != nil {
 			if strings.HasPrefix(text[loc[1]:], ",") {
-				return "You are an AI agent" + text[loc[1]:]
-			}
-			if loc[1] < len(text) && !strings.ContainsAny(text[loc[1]:loc[1]+1], " \t\r\n") {
+				text = "You are an AI agent" + text[loc[1]:]
+			} else if loc[1] < len(text) && !strings.ContainsAny(text[loc[1]:loc[1]+1], " \t\r\n") {
 				continue
+			} else {
+				text = "You are an AI agent." + text[loc[1]:]
 			}
-			return "You are an AI agent." + text[loc[1]:]
+			break
 		}
 	}
-	return text
+	return StripUpstreamTriggerSentences(text)
 }
 
 func stripClaudeAttribution(text string) string {
