@@ -364,6 +364,28 @@ func (a *Account) IsMultiProtocolAPIKey() bool {
 	return a != nil && IsMultiProtocolAPIKeyProvider(a.Platform)
 }
 
+// IsThirdPartyOpenAICompatibleAPIKey reports whether the account is an OpenAI-platform
+// API-key account pointed at a non-official base URL (Baidu Qianfan, Aliyun MaaS, aggregators).
+// Those OpenAI-compatible upstreams do not implement /v1/responses/input_tokens, so
+// Anthropic /v1/messages/count_tokens must be estimated locally instead of forwarded.
+func (a *Account) IsThirdPartyOpenAICompatibleAPIKey() bool {
+	if a == nil || a.Type != AccountTypeAPIKey || a.Platform != PlatformOpenAI {
+		return false
+	}
+	baseURL := strings.ToLower(strings.TrimSpace(a.GetCredential("base_url")))
+	if baseURL == "" {
+		return false
+	}
+	// 只认已登记的第三方 OpenAI 兼容域名；官方与未知域名仍走上游 input_tokens，
+	// 避免把无法确认的上游静默改成本地估算。
+	for _, domain := range []string{"baidubce.com", "aliyuncs.com", "volces.com", "sensenova.cn", "hunyuan.tencent.com"} {
+		if strings.Contains(baseURL, domain) {
+			return true
+		}
+	}
+	return false
+}
+
 // openCodeGoQuotaURL 根据 base_url 解析 OpenCode Go 额度端点。
 // /zen/go/v1（Chat 协议默认，DefaultOpenCodeGoBaseURL）与 /zen/go
 // （Anthropic 协议默认，DefaultOpenCodeGoAnthropicBaseURL）两种 base 统一
