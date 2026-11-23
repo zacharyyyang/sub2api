@@ -537,7 +537,9 @@ describe('AccountUsageCell', () => {
 
     await flushPromises()
 
-    expect(wrapper.text()).toContain('admin.accounts.usageWindow.gemini3Image|70|2026-03-01T09:00:00Z')
+    // fork 定制：Antigravity 单元格用 GoogleQuotaGroups 取代按模型用量条；
+    // 无官方配额组时整格不渲染逐模型条（见 AccountUsageCell.googleQuota.spec.ts M1/M4/M5）。
+    expect(wrapper.text()).not.toContain('admin.accounts.usageWindow.gemini3Image')
   })
 
   it('Antigravity shows the 5-hour and weekly window of each quota group when the summary is present', async () => {
