@@ -126,6 +126,22 @@ func CompositeRouteSourceFromContext(ctx context.Context) (string, bool) {
 	return source, true
 }
 
+// IsAntigravityGemini4Model reports whether model is a Gemini 4 model served by
+// Antigravity (Argon/Carbon/Hydrogen/Neon and their effort/tier variants).
+// DetectModelPlatform classifies every "gemini-" name as Gemini API; composite
+// groups must route these IDs to Antigravity instead, otherwise groups without a
+// Gemini-platform account fail closed with "no available accounts".
+func IsAntigravityGemini4Model(model string) bool {
+	canonical, _ := NormalizeInboundModelID(model)
+	normalized := strings.ToLower(strings.TrimSpace(canonical))
+	normalized = strings.TrimPrefix(normalized, "models/")
+	if !strings.HasPrefix(normalized, "gemini-4-") && !strings.HasPrefix(normalized, "gemini-4.") {
+		return false
+	}
+	_, ok := domain.DefaultAntigravityModelMapping[normalized]
+	return ok
+}
+
 // DetectModelPlatform maps common public model IDs to the concrete provider
 // platform used by sub2api. It intentionally returns false for ambiguous model
 // names so composite groups fail closed instead of guessing.

@@ -298,3 +298,36 @@ func TestClientRequestedModelUsesCompositePublicModel(t *testing.T) {
 	require.Equal(t, "public-alias", fields.ChannelMappedModel)
 	require.Equal(t, "public-alias\u2192gpt-5", fields.ModelMappingChain)
 }
+
+func TestEnsureCompositeTargetPlatformRoutesGemini4ToAntigravity(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, model := range []string{
+		"gemini-4-argon",
+		"gemini-4-argon-high",
+		"gemini-4-argon-low",
+		"gemini-4-argon-medium",
+		"gemini-4-carbon",
+		"gemini-4-hydrogen",
+		"gemini-4-hydrogen-xhigh",
+		"gemini-4-neon",
+	} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest("POST", "/v1/messages", nil)
+		apiKey := &service.APIKey{Group: &service.Group{Platform: service.PlatformComposite}}
+		ensureCompositeTargetPlatform(c, apiKey, model)
+		platform, ok := service.ResolvedTargetPlatformFromContext(c.Request.Context())
+		require.True(t, ok, "model=%s", model)
+		require.Equal(t, service.PlatformAntigravity, platform, "model=%s", model)
+	}
+}
+
+func TestEnsureCompositeTargetPlatformKeepsGeminiForGemini3(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/messages", nil)
+	apiKey := &service.APIKey{Group: &service.Group{Platform: service.PlatformComposite}}
+	ensureCompositeTargetPlatform(c, apiKey, "gemini-3.8-flash")
+	platform, ok := service.ResolvedTargetPlatformFromContext(c.Request.Context())
+	require.True(t, ok)
+	require.Equal(t, service.PlatformGemini, platform)
+}

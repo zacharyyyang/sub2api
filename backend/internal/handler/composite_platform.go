@@ -18,6 +18,12 @@ func ensureCompositeTargetPlatform(c *gin.Context, apiKey *service.APIKey, model
 		return
 	}
 	if platform, ok := service.DetectModelPlatform(model); ok {
+		// Gemini 4 系列（Argon/Carbon/Hydrogen/Neon）由 Antigravity 承载；DetectModelPlatform
+		// 的 gemini- 前缀会把它们判成 Gemini 平台，在无 Gemini 账号的 composite 组里
+		// 直接 no available accounts。这里按模型目录改判，不影响 Gemini 原生路由。
+		if platform == service.PlatformGemini && service.IsAntigravityGemini4Model(model) {
+			platform = service.PlatformAntigravity
+		}
 		c.Request = c.Request.WithContext(service.WithResolvedTargetPlatform(c.Request.Context(), platform))
 	}
 }
