@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -18,6 +19,11 @@ import (
 func (s *AntigravityGatewayService) CountTokens(ctx context.Context, c *gin.Context, account *Account, parsed *ParsedRequest) error {
 	if parsed == nil {
 		return s.writeClaudeError(c, http.StatusBadRequest, "invalid_request_error", "Request body is empty")
+	}
+	// 中转透传账号的凭据不是 Google OAuth，不能拿去请求 Google countTokens；
+	// 中转是否提供 Anthropic count_tokens 端点没有约定，显式返回不支持而不是猜测。
+	if account != nil && account.Type == AccountTypeUpstream {
+		return s.writeClaudeError(c, http.StatusNotFound, "not_found_error", "count_tokens is not supported for Antigravity relay accounts")
 	}
 	body := parsed.Body.Bytes()
 	var claudeReq antigravity.ClaudeRequest
@@ -69,10 +75,12 @@ func (s *AntigravityGatewayService) CountTokens(ctx context.Context, c *gin.Cont
 		return s.writeClaudeError(c, http.StatusInternalServerError, "api_error", "Failed to build count_tokens request")
 	}
 
-	baseURL := resolveAntigravityForwardBaseURL(account)
-	if strings.TrimSpace(baseURL) == "" {
+	// 与 Forward 的首发端点保持一致：消费级账号统一走 daily。
+	baseURLs := resolveAntigravityForwardBaseURLs(account)
+	if len(baseURLs) == 0 || strings.TrimSpace(baseURLs[0]) == "" {
 		return s.writeClaudeError(c, http.StatusInternalServerError, "api_error", "No Antigravity base URL configured")
 	}
+	baseURL := baseURLs[0]
 
 	client, err := antigravity.NewClient(proxyURL)
 	if err != nil {
@@ -80,16 +88,42 @@ func (s *AntigravityGatewayService) CountTokens(ctx context.Context, c *gin.Cont
 	}
 	resp, err := client.CountTokens(ctx, baseURL, accessToken, antigravity.CountTokensRequest{
 		Request: antigravity.CountTokensInnerRequest{
-			Model:             mappedModel,
+			Model:             v1Req.Model,
 			Contents:          v1Req.Request.Contents,
 			SystemInstruction: v1Req.Request.SystemInstruction,
 			Tools:             v1Req.Request.Tools,
 		},
 	})
 	if err != nil {
-		return s.writeClaudeError(c, http.StatusBadGateway, "api_error", "Upstream count_tokens failed: "+err.Error())
+		var upstreamErr *antigravity.CountTokensError
+		if errors.As(err, &upstreamErr) {
+			status, errType := countTokensUpstreamStatus(upstreamErr.StatusCode)
+			message := sanitizeUpstreamErrorMessage(extractUpstreamErrorMessage(upstreamErr.Body))
+			if strings.TrimSpace(message) == "" {
+				message = "Upstream count_tokens failed"
+			}
+			return s.writeClaudeError(c, status, errType, message)
+		}
+		return s.writeClaudeError(c, http.StatusBadGateway, "api_error", "Upstream count_tokens failed")
 	}
 
 	c.JSON(http.StatusOK, gin.H{"input_tokens": resp.TotalTokens})
 	return nil
+}
+
+// countTokensUpstreamStatus 把上游 countTokens 状态映射为 Anthropic 兼容状态，
+// 保留 400/401/403/429 的语义，5xx 统一为 502。
+func countTokensUpstreamStatus(status int) (int, string) {
+	switch status {
+	case http.StatusBadRequest:
+		return http.StatusBadRequest, "invalid_request_error"
+	case http.StatusUnauthorized:
+		return http.StatusUnauthorized, "authentication_error"
+	case http.StatusForbidden:
+		return http.StatusForbidden, "permission_error"
+	case http.StatusTooManyRequests:
+		return http.StatusTooManyRequests, "rate_limit_error"
+	default:
+		return http.StatusBadGateway, "api_error"
+	}
 }

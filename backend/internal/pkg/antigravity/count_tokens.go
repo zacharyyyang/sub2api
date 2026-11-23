@@ -25,6 +25,17 @@ type CountTokensRequest struct {
 	Request CountTokensInnerRequest `json:"request"`
 }
 
+// CountTokensError 表示上游 countTokens 返回非 200。Body 仅供服务端日志/净化使用，
+// Error() 不包含原文，避免上游内部信息直接泄露给客户端。
+type CountTokensError struct {
+	StatusCode int
+	Body       []byte
+}
+
+func (e *CountTokensError) Error() string {
+	return fmt.Sprintf("countTokens 失败 (HTTP %d)", e.StatusCode)
+}
+
 // CountTokensResponse 是 v1internal:countTokens 的响应体。
 type CountTokensResponse struct {
 	TotalTokens int `json:"totalTokens"`
@@ -59,7 +70,7 @@ func (c *Client) CountTokens(ctx context.Context, baseURL, accessToken string, r
 		return nil, fmt.Errorf("read countTokens response: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("countTokens 失败 (HTTP %d): %s", resp.StatusCode, string(body))
+		return nil, &CountTokensError{StatusCode: resp.StatusCode, Body: body}
 	}
 	var out CountTokensResponse
 	if err := json.Unmarshal(body, &out); err != nil {

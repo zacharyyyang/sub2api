@@ -2698,12 +2698,31 @@ func (h *GatewayHandler) CountTokens(c *gin.Context) {
 	setOpsSelectedAccount(c, account.ID, account.Platform)
 
 	// 转发请求（不记录使用量）
-	if account.Platform == service.PlatformAntigravity {
-		// Antigravity 没有 Anthropic 的 count_tokens 端点，改用账号 forward endpoint
+	if account.Platform == service.PlatformAntigravity && account.Type != service.AccountTypeAPIKey {
+		// Antigravity OAuth 没有 Anthropic 的 count_tokens 端点，改用账号 forward endpoint
 		// 的 v1internal:countTokens 计数；失败如实返回，不做本地估算兜底。
+		// APIKey/Upstream 类型与 Forward 一致走各自的分流路径。
 		if h.antigravityGatewayService == nil {
 			h.errorResponse(c, http.StatusInternalServerError, "api_error", "Antigravity gateway not configured")
 			return
+		}
+		// 与 Messages 相同的请求级预处理，保证计数模型与实际转发一致。
+		if policyBody, changed, err := applyAnthropicReasoningEffortPolicyForRequest(c, apiKey, parsedReq.Body.Bytes()); err != nil {
+			respondOpenAIReasoningEffortPolicyError(c, err, h.errorResponse)
+			return
+		} else if changed {
+			if err := parsedReq.ReplaceBody(policyBody); err != nil {
+				h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to apply reasoning effort policy")
+				return
+			}
+		}
+		channelMapping, _ := h.gatewayService.ResolveChannelMappingAndRestrict(c.Request.Context(), apiKey.GroupID, parsedReq.Model)
+		if channelMapping.Mapped {
+			parsedReq.Model = channelMapping.MappedModel
+			if err := parsedReq.ReplaceBody(h.gatewayService.ReplaceModelInBody(parsedReq.Body.Bytes(), channelMapping.MappedModel)); err != nil {
+				h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
+				return
+			}
 		}
 		if err := h.antigravityGatewayService.CountTokens(c.Request.Context(), c, account, parsedReq); err != nil {
 			reqLog.Error("gateway.count_tokens_antigravity_failed", zap.Int64("account_id", account.ID), zap.Error(err))

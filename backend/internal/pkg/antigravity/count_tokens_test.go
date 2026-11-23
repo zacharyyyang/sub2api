@@ -3,9 +3,10 @@ package antigravity
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -70,9 +71,72 @@ func TestClientCountTokensSurfacesUpstreamError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error")
 	}
-	want := fmt.Sprintf("countTokens 失败 (HTTP %d)", http.StatusBadRequest)
-	if err.Error()[:len(want)] != want {
-		t.Fatalf("error = %v", err)
+	var upstreamErr *CountTokensError
+	if !errors.As(err, &upstreamErr) {
+		t.Fatalf("error type = %T, want *CountTokensError", err)
+	}
+	if upstreamErr.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d", upstreamErr.StatusCode)
+	}
+	if strings.Contains(err.Error(), "bad") {
+		t.Fatalf("error must not embed upstream body: %v", err)
+	}
+}
+
+func TestClientCountTokensRejectsInvalidResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{name: "invalid json", body: `not-json`},
+		{name: "zero tokens", body: `{"totalTokens":0}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			client, err := NewClient("")
+			if err != nil {
+				t.Fatalf("new client: %v", err)
+			}
+			if _, err := client.CountTokens(context.Background(), server.URL, "tok", CountTokensRequest{Request: CountTokensInnerRequest{Model: "m"}}); err == nil {
+				t.Fatal("expected error")
+			}
+		})
+	}
+}
+
+func TestClientCountTokensSendsNoGenerationFields(t *testing.T) {
+	var gotBody map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ct := r.Header.Get("Content-Type"); ct != "application/json" {
+			t.Errorf("content-type = %q", ct)
+		}
+		if ua := r.Header.Get("User-Agent"); !strings.HasPrefix(ua, "antigravity/hub/") {
+			t.Errorf("user-agent = %q", ua)
+		}
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		_, _ = w.Write([]byte(`{"totalTokens": 3}`))
+	}))
+	defer server.Close()
+	client, err := NewClient("")
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+	if _, err := client.CountTokens(context.Background(), server.URL, "tok", CountTokensRequest{
+		Request: CountTokensInnerRequest{
+			Model:    "gemini-4-hydrogen",
+			Contents: []GeminiContent{{Role: "user", Parts: []GeminiPart{{Text: "hi"}}}},
+		},
+	}); err != nil {
+		t.Fatalf("CountTokens: %v", err)
+	}
+	request, _ := gotBody["request"].(map[string]any)
+	for _, banned := range []string{"project", "requestId", "generationConfig", "toolConfig", "sessionId"} {
+		if _, ok := request[banned]; ok {
+			t.Fatalf("request must not contain %q: %#v", banned, request)
+		}
 	}
 }
 
