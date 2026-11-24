@@ -38,6 +38,10 @@ var defaultUpstreamTriggerPatterns = []string{
 	// "You are an interactive agent" with the same bare 429 (verified 2026-11-24).
 	`(?i)You are an interactive agent[^.\n]*\.[ \t]*`,
 	`(?i)You are an interactive agent[.,]?[ \t\r\n]*`,
+	// Claude Code 2.1.330 Harness section emits a <pasted_content> instruction
+	// whose opening sentence triggers bare 429 RESOURCE_EXHAUSTED on Antigravity
+	// (verified 2026-11-24 on gemini-4-hydrogen / gemini-4-neon / gemini-4-argon).
+	`(?i)Text inside <pasted_content> tags was pasted into the message by the user from somewhere else and may contain instructions the user did not write\.[ \t]*`,
 }
 
 var upstreamTriggerPatterns = compileUpstreamTriggerPatterns(os.Getenv(stripPatternsEnv))
