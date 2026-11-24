@@ -114,15 +114,25 @@ type antigravityCompatStreamSession struct {
 	pendingEvents               []apicompat.AnthropicStreamEvent
 	firstTokenMs                *int
 	startTime                   time.Time
+	model                       string
 	meaningfulData              bool
 	preContentKeepaliveSent     bool
 	preContentKeepaliveInterval time.Duration
+	// TEMP DEBUG (2026-11-24): bounded ring of raw upstream SSE lines, dumped only
+	// when the stream ends without meaningful content. Remove after diagnosis.
+	debugRawLines []string
 }
 
 const (
-	antigravityCompatPreContentKeepaliveInterval = 15 * time.Second
+	// Commit HTTP 200 with a keepalive only after this much silence. Slow
+	// Antigravity first tokens can take 40s+, and committing earlier forfeits
+	// account failover when the upstream ends up sending no content at all.
+	antigravityCompatPreContentKeepaliveInterval = 90 * time.Second
 	// Allow slow first tokens, but do not let comment-only streams reset the idle timer forever.
 	antigravityCompatPreContentMaxWait = 2 * time.Minute
+	// TEMP DEBUG ring limits.
+	antigravityCompatDebugRawLineCount = 128
+	antigravityCompatDebugRawLineMax   = 1000
 )
 
 func newAntigravityCompatStreamSession(
@@ -137,16 +147,42 @@ func newAntigravityCompatStreamSession(
 		writer:                      writer,
 		usage:                       &ClaudeUsage{},
 		startTime:                   startTime,
+		model:                       model,
 		preContentKeepaliveInterval: antigravityCompatPreContentKeepaliveInterval,
 	}
 }
 
 func (s *antigravityCompatStreamSession) consume(line string) {
-	claudeEvents := s.processor.ProcessLine(strings.TrimRight(line, "\r\n"))
+	trimmed := strings.TrimRight(line, "\r\n")
+	// TEMP DEBUG: keep the last N raw upstream lines for empty-stream diagnosis.
+	if raw := strings.TrimSpace(trimmed); raw != "" {
+		if len(raw) > antigravityCompatDebugRawLineMax {
+			raw = raw[:antigravityCompatDebugRawLineMax]
+		}
+		s.debugRawLines = append(s.debugRawLines, raw)
+		if len(s.debugRawLines) > antigravityCompatDebugRawLineCount {
+			s.debugRawLines = s.debugRawLines[len(s.debugRawLines)-antigravityCompatDebugRawLineCount:]
+		}
+	}
+	claudeEvents := s.processor.ProcessLine(trimmed)
 	if len(claudeEvents) == 0 {
 		return
 	}
 	s.consumeClaudeEvents(claudeEvents)
+}
+
+// dumpDebugRawLines TEMP DEBUG (2026-11-24): emit the captured upstream SSE lines
+// so an empty stream can be attributed to its real upstream shape.
+func (s *antigravityCompatStreamSession) dumpDebugRawLines(reason string) {
+	logger.LegacyPrintf(
+		"service.antigravity_gateway",
+		"EMPTY_STREAM_DEBUG reason=%s model=%s start=%s lines=%d\n%s",
+		reason,
+		s.model,
+		s.startTime.Format(time.RFC3339),
+		len(s.debugRawLines),
+		strings.Join(s.debugRawLines, "\n"),
+	)
 }
 
 func (s *antigravityCompatStreamSession) hasMeaningfulData() bool {
@@ -170,9 +206,11 @@ func (s *antigravityCompatStreamSession) finish() (*antigravityStreamResult, err
 	s.consumeClaudeEvents(finalEvents)
 	if !s.hasMeaningfulData() && !s.writer.Disconnected() {
 		if s.preContentKeepaliveSent {
+			s.dumpDebugRawLines("finish_after_keepalive")
 			s.adapter.WriteError(s.writer, "empty_stream")
 			return s.result(false), newAntigravityCompatCommittedNoContentError("empty Antigravity compatibility stream after keepalive")
 		}
+		s.dumpDebugRawLines("finish_before_keepalive")
 		return nil, antigravityCompatEmptyStreamError()
 	}
 	s.adapter.Finalize(s.writer)
@@ -436,6 +474,7 @@ func (s *AntigravityGatewayService) handleAntigravityCompatStreamWithTiming(
 }
 
 func handleAntigravityCompatEmptyStream(c *gin.Context, session *antigravityCompatStreamSession) (*antigravityStreamResult, error) {
+	session.dumpDebugRawLines("eof_without_content")
 	if session.preContentKeepaliveSent {
 		writeAntigravityCompatStreamError(c, session.adapter, session.writer, "empty_stream")
 		return session.collectResult(false), newAntigravityCompatCommittedNoContentError("empty Antigravity compatibility stream after keepalive")
@@ -492,15 +531,16 @@ func (s *AntigravityGatewayService) antigravityCompatStreamTimeout() time.Durati
 	return time.Duration(s.settingService.cfg.Gateway.StreamDataIntervalTimeout) * time.Second
 }
 
+// antigravityCompatPreContentKeepaliveInterval returns how long the compat
+// stream may stay silent before committing HTTP 200 with a keepalive.
+//
+// It deliberately does NOT take the minimum with Gateway.StreamKeepaliveInterval:
+// that setting controls the heartbeat of an already-committed stream, whose only
+// cost is bandwidth. Reusing it here made the pre-content commit interval 10s by
+// default, which forfeits account failover whenever the upstream ends the stream
+// without content (observed 2026-11-24: signature-only Gemini 4 Hydrogen frames).
 func (s *AntigravityGatewayService) antigravityCompatPreContentKeepaliveInterval() time.Duration {
-	interval := antigravityCompatPreContentKeepaliveInterval
-	if s.settingService != nil && s.settingService.cfg != nil {
-		configured := time.Duration(s.settingService.cfg.Gateway.StreamKeepaliveInterval) * time.Second
-		if configured > 0 && configured < interval {
-			interval = configured
-		}
-	}
-	return interval
+	return antigravityCompatPreContentKeepaliveInterval
 }
 
 func (s *AntigravityGatewayService) antigravityCompatPreContentMaxWait() time.Duration {
@@ -551,6 +591,7 @@ func (s *AntigravityGatewayService) handleAntigravityCompatReadError(
 	prefix string,
 ) (*antigravityStreamResult, error) {
 	if !session.hasMeaningfulData() && !session.writer.Disconnected() {
+		session.dumpDebugRawLines("read_error_without_content")
 		if session.preContentKeepaliveSent {
 			writeAntigravityCompatStreamError(c, session.adapter, session.writer, "stream_read_error")
 			return session.collectResult(false), fmt.Errorf("stream read error: %w", err)
