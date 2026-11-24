@@ -2,6 +2,7 @@ package antigravity
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -67,4 +68,12 @@ func TestCompileUpstreamTriggerPatterns_ExtraAndInvalid(t *testing.T) {
 		text = re.ReplaceAllString(text, "")
 	}
 	require.Equal(t, "a  b  c", text)
+}
+
+func TestStripUpstreamTriggerSentences_InteractiveAgentOutputStyleVariant(t *testing.T) {
+	in := `You are an interactive agent that helps users according to your "Output Style", which describes how you should respond to user queries.`
+	out := StripUpstreamTriggerSentences(in)
+	if strings.Contains(out, "You are an interactive agent") {
+		t.Fatalf("sentence not stripped: %q", out)
+	}
 }
