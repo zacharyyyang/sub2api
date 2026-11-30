@@ -36,8 +36,22 @@ var defaultUpstreamTriggerPatterns = []string{
 	// Claude Code also emits "You are an interactive agent that helps users according
 	// to your Output Style ..." - upstream rejects any sentence opened by
 	// "You are an interactive agent" with the same bare 429 (verified 2026-11-24).
+	// The first pattern strips the whole sentence when it terminates with a period;
+	// the second covers a line that has no period at all (e.g. ends right after the
+	// phrase, or continues without a terminator) and strips the rest of that line so
+	// no half-sentence fragment is forwarded. Order matters: the period form runs first.
 	`(?i)You are an interactive agent[^.\n]*\.[ \t]*`,
-	`(?i)You are an interactive agent[.,]?[ \t\r\n]*`,
+	`(?i)You are an interactive agent[^\r\n]*`,
+	// Claude Code identity sentence. Upstream returns the same bare 429 when
+	// "You are Claude Code" appears anywhere in the system instruction (not only at
+	// the start), including the full "Anthropic's official CLI for Claude" form.
+	// Verified 2026-11-23: one occurrence + unrelated text => 429, same text
+	// without the sentence => 200; random 3KB text => 200.
+	// Leading occurrences are rewritten (not deleted) by NeutralizeSystemIdentity
+	// before this runs; non-leading ones are stripped here. As above, the period form
+	// runs first and the line-tail form covers a sentence with no terminator.
+	`(?i)You are Claude Code[^.\n]*\.[ \t]*`,
+	`(?i)You are Claude Code[^\r\n]*`,
 	// Claude Code 2.1.330 Harness section emits a <pasted_content> instruction
 	// whose opening sentence triggers bare 429 RESOURCE_EXHAUSTED on Antigravity
 	// (verified 2026-11-24 on gemini-4-hydrogen / gemini-4-neon / gemini-4-argon).
