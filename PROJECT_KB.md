@@ -10,7 +10,7 @@
 本版于 2026-11-30 对照以下真实文件核实（非猜测）：
 
 - `backend/go.mod` → `go 1.27.4`
-- `backend/cmd/server/VERSION` → `0.2.24-genur.11`
+- `backend/cmd/server/VERSION` → `0.2.26-genur.1`
 - `backend/internal/domain/platforms.go` / `constants.go`
 - `backend/migrations/`（最大编号 `252`）
 - `backend/internal/pkg/antigravity/upstream_trigger_filter.go`
@@ -26,9 +26,9 @@ GenUR 是基于 sub2api 部署的自用模型中转平台（多上游模型统�
 
 | 项 | 当前值 |
 | --- | --- |
-| 上游 | [Wei-Shaw/sub2api](https://github.com/Wei-Shaw/sub2api)，已合入 `v0.2.24`（merge 提交 `39377588d`） |
+| 上游 | [Wei-Shaw/sub2api](https://github.com/Wei-Shaw/sub2api)，已合入 `v0.2.26`（merge 提交 `eec0c81a0`） |
 | fork | `zacharyyyang/sub2api`（origin）；upstream 指向 `wei-shaw/sub2api` |
-| 版本 | `backend/cmd/server/VERSION` = `0.2.24-genur.11` |
+| 版本 | `backend/cmd/server/VERSION` = `0.2.26-genur.1` |
 | 后端 | Go 1.27.4、Ent ORM、Gin、PostgreSQL、Redis |
 | 前端 | Vue 3 + pnpm；构建产物进 `backend/internal/web/dist` 供 `-tags=embed` 内嵌 |
 | 生产 | 阿里云香港 ECS `genoptima-ecs-hk`，域名 `ur.gen-optima.ai` |
@@ -110,8 +110,9 @@ GenUR 是基于 sub2api 部署的自用模型中转平台（多上游模型统�
 2. **平台登记缺口**：`PlatformWB` / `PlatformQoder` / `PlatformMimo` 未登记进 `platforms.go` 的 `platformList`（后两者仅通过 `IsGroupPlatform` 可用）。
 3. **集成测试缺口**：`test/RTM.md` 已固定行号与用例设计（4 行），但仓库尚无集成测试套件与运行入口。
 4. **备份风险**：生产数据库备份与数据同盘，缺异地副本。
-5. **历史红测基线**：`internal/service` 有 5 个既有失败用例（记录于 `0.2.24-genur.11` 升级验证）；验收只认“无新增失败”。
+5. **历史红测基线**：`internal/service` 有 6 个既有失败用例（`0.2.26-genur.1` 升级实测：Bare429 两条、FetchQuota、ParseGateway 两条、Ollama）；handler 侧 4 个历史失败与 `handler/admin` 编译失败已在本轮合并中修复。验收只认“无新增失败”。
 6. **成本倍率待核**：2026-11-30 用量对账发现 `WB Beta` / `WB Alpha` / `无限（Openai协议）` 三个分组在 `deepseek-v4.1-flash-1017` 上 `account_cost` 约为 `actual_cost` 的 6.68 倍，疑为倍率配置问题，待业务核查后修正，不由智能体擅自改生产数据。
+7. **上游合并测试适配口径**：上游新增或 fork 遗留测试若与 fork 语义冲突（Gemini 4 判 Antigravity、消费级单域 429 直切账号、CNY 展示、壳 ID 视图、Gemini 裸名→档位变体），按 fork 语义改测试断言并注明理由，不改 fork 行为；`.github` 内 `go1.27.4` 断言与 `go.mod` 的 `go 1.27.4` 不得随合并变动。
 
 ## 6. 维护与使用约定
 

@@ -12,7 +12,7 @@
 
 ## 1. 仓库定位
 
-- 上游是 [Wei-Shaw/sub2api](https://github.com/Wei-Shaw/sub2api)，当前已合入至 `v0.2.24`；
+- 上游是 [Wei-Shaw/sub2api](https://github.com/Wei-Shaw/sub2api)，当前已合入至 `v0.2.26`；
   本仓库是 `zacharyyyang/sub2api` 的 fork，作为自用模型中转平台 **GenUR** 使用。
 - 技术栈：Go 1.27.4 后端（Ent ORM + Gin）+ Vue 3 前端（pnpm）+ PostgreSQL + Redis。
 - 本 fork 的目标：**在不破坏与上游合并的前提下**叠加自己的东西。所以：
