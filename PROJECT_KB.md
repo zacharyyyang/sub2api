@@ -1,0 +1,121 @@
+# PROJECT_KB.md — GenUR 项目知识库
+
+> 维护对象：GenUR（本地仓库 `C:\AutoCoder\sub2api`，fork `zacharyyyang/sub2api`）。
+> 最后更新：2026-11-30
+> 用途：后续所有会话与编码智能体的单一项目知识库。进入仓库先读本文件，再读 `AGENTS.md`。
+> 记录原则：只写经仓库文件、需求/批次档或实测核实的事实；不写密钥、令牌、密码、连接串等任何凭据原文；决策变更时同步更新本文件。
+
+## 0. 本版核实基线
+
+本版于 2026-11-30 对照以下真实文件核实（非猜测）：
+
+- `backend/go.mod` → `go 1.27.4`
+- `backend/cmd/server/VERSION` → `0.2.24-genur.11`
+- `backend/internal/domain/platforms.go` / `constants.go`
+- `backend/migrations/`（最大编号 `252`）
+- `backend/internal/pkg/antigravity/upstream_trigger_filter.go`
+- `backend/internal/service/antigravity_bare429_scope.go`
+- `backend/internal/service/composite_platform.go`（`DetectModelPlatform`）
+- `docs/requirements/genur-ecs-hosting.md`、`docs/requirements/genur-pricing-currency-and-fx.md`
+- `docs/SUPERAGENT.md`、`test/RTM.md`、`Makefile`、`backend/Makefile`
+- 本地 `docs/batches/` 批次记录（`.gitignore` 忽略，不入库）
+
+## 1. 项目定位与当前基线
+
+GenUR 是基于 sub2api 部署的自用模型中转平台（多上游模型统一网关 + 计费 + 账号/分组调度）。
+
+| 项 | 当前值 |
+| --- | --- |
+| 上游 | [Wei-Shaw/sub2api](https://github.com/Wei-Shaw/sub2api)，已合入 `v0.2.24`（merge 提交 `39377588d`） |
+| fork | `zacharyyyang/sub2api`（origin）；upstream 指向 `wei-shaw/sub2api` |
+| 版本 | `backend/cmd/server/VERSION` = `0.2.24-genur.11` |
+| 后端 | Go 1.27.4、Ent ORM、Gin、PostgreSQL、Redis |
+| 前端 | Vue 3 + pnpm；构建产物进 `backend/internal/web/dist` 供 `-tags=embed` 内嵌 |
+| 生产 | 阿里云香港 ECS `genoptima-ecs-hk`，域名 `ur.gen-optima.ai` |
+
+### 1.1 Fork 相对上游的核心定制版图
+
+1. **定价 / 汇率 / 峰谷成本**：记账与展示统一人民币；美元来源按生效汇率换算；支持按渠道与模型条目覆盖币种；账号统计成本支持分时段（峰谷）价格。需求档：`docs/requirements/genur-pricing-currency-and-fx.md`、`genur-cost-peak-pricing.md`、`genur-unified-pricing-and-gemini-sync.md`。
+2. **分组模型目录 / 壳 ID / 显示名 / 白名单**：分组白名单（`backend/internal/domain/model_allowlist.go`）负责“准入哪些真实模型”；模型目录负责“客户端看到哪些壳 ID、叫什么”；壳 ID 自动生成（`claude-mythos-*` 家族，可手改），每条 = 壳 ID + 显示名 + 真实模型。需求档：`docs/requirements/model-display-name.md`、批次 `s2a-20261102-model-catalog-shell-id.md`。
+3. **Antigravity / Gemini 4 / count_tokens / fake-429 过滤**：Gemini 4 系列（Argon/Carbon/Hydrogen/Neon）由 Antigravity 承载；实现 `v1internal:countTokens`；两层 fake-429 防护（见 §3.4）。代码：`backend/internal/pkg/antigravity/`、`backend/internal/service/antigravity_*`。
+4. **平台扩展**：WB（WorkBuddy 企业租户）、Qoder（原生 WASM 签名）、MiMo（小米原生 SSO）在 `constants.go` 定义；MiniMax 已登记进 `platformList`；Cline / Command Code 是已规范登记的平台范例。
+
+## 2. 生产架构与网络拓扑
+
+- **承载**：阿里云香港 ECS，实例名 `genoptima-ecs-hk`；应用目录 `/opt/genoptima/genur-prod`；systemd 单元 `sub2api.service`；进程监听 `127.0.0.1:8180`。
+- **入口**：该机 nginx 终结 TLS，`ur.gen-optima.ai` 反代到 `127.0.0.1:8180`；`proxy_read_timeout` 不低于 300 秒。
+- **作战通道**：Tailscale `https://genoptima-ecs-hk.tail4710fc.ts.net:8445/v1`，用于迁移期探活与 DNS/nginx 故障自救。
+- **数据**：PostgreSQL 库名 `genur_prod`（ECS 本机 Docker `sub2api-postgres`）；Redis 为本机 Docker `sub2api-redis`。
+- **历史承载**：Mac Studio（`/Users/zhitui/sub2api-prod`，经 vps-la + Cloudflare 隧道）已于 2026-10 迁出；仅作历史与特殊本地 CLI 场景参考，不再是生产主入口。
+- **出口三分原则**：
+  - 国产模型（DeepSeek / Kimi / Zhipu / MiniMax 等）：ECS 直连；
+  - OpenAI / Anthropic：经 ECS 本机 `mihomo:7897` → `vps-la` 出网（香港直连被 403 地域拒）；
+  - Google Antigravity：同样走 `mihomo:7897` → `vps-la`（香港直连返回 400 `User location is not supported`）。
+
+## 3. 核心工程决策
+
+### 3.1 计价统一人民币（CNY，¥）
+
+- 记账、扣费（`actual_cost`）、成本与界面展示统一为人民币数值口径。
+- 内置价表与标为 USD 的定价条目，使用前乘以生效汇率；汇率默认每小时自动更新，管理员可钉死；抓取失败沿用当前值并告警。
+- 定价条目可按渠道 + 模型声明 `USD`（默认）/ `CNY`；渠道可设默认币种作预填。
+- 存量不回填：历史 `usage_logs` / `account_stats_cost` 不重算，生效起点为上线后的新调用。
+- 倍率类字段（`fast_multiplier` / `flex_multiplier` / 推理强度倍率 / 分时倍率）不是货币，不参与汇率换算。
+
+### 3.2 分组模型目录：壳 ID + 显示名 + 真实模型
+
+- 壳 ID 自动生成下一个可用编号，管理员可手改；显示名与真实模型由管理员填写。
+- 准入仍按**真实模型**判（白名单职责不变）；目录只决定客户端看到哪些壳 ID、叫什么。
+- `/v1/models` 对 CC 客户端发布壳 ID（`supports1m` 时追加 `[1m]`），入站请求按壳 ID 反查真实模型后走既有白名单/路由/计费。
+- 支撑 Brigade 等多模型外壳接入：客户端只认外壳名，后端映射到真实模型。
+
+### 3.3 Gemini 4 一律判为 Antigravity
+
+- `service.DetectModelPlatform` 与 `IsAntigravityGemini4Model` 将 `gemini-4-*` / `gemini-4.*` 且存在于 `DefaultAntigravityModelMapping` 的模型判为 `PlatformAntigravity`。
+- 原因：按 `gemini-` 前缀判为 Gemini API 会让 composite 分组把请求送进没有账号的 Gemini 平台，fail closed 为 “no available accounts”。
+- 当前默认映射包含 `gemini-4-hydrogen`、`gemini-4-neon` 及其 `-low/-medium/-high/-xhigh` 等变体。
+
+### 3.4 Antigravity fake-429 双防线
+
+1. **内容过滤**：`backend/internal/pkg/antigravity/upstream_trigger_filter.go`
+   - `NeutralizeSystemIdentity` 改写 system prompt 句首身份句；
+   - `StripUpstreamTriggerSentences` 删除上游已知会触发 fake 429 的句子；
+   - `SUB2API_ANTIGRAVITY_STRIP_PATTERNS` 环境变量（每行一个 Go regexp）可热追加自定义规则。
+2. **请求级单号冷却上限**：`backend/internal/service/antigravity_bare429_scope.go`，限定单个请求内的 429 重试/冷却次数，避免把上游假 429 放大成持续失败。
+
+### 3.5 Qoder 与 Superagent
+
+- Qoder 原生平台用 Go 内置 WASM 运行时签名（`github.com/tetratelabs/wazero`），见 `backend/internal/service/qoder_wasm_bridge.go` / `backend/internal/service/qoder_wasm_signer.go`；不依赖外部 Node/WASM 进程。
+- `dsh-superagent` 实例账号 `@zachyang-11`：只按工单干活并提 PR，不自动合并、不部署、不改数据库、不向 `main` 直推（见 `docs/SUPERAGENT.md`）。
+
+## 4. ⚠️ 高危避坑指南（历史雷区，不得重踩）
+
+1. **Antigravity `/hub/` UA 门控**：上游要求 User-Agent 形如 `antigravity/hub/<version> ...`（`backend/internal/pkg/antigravity/oauth.go` 的 `BuildUserAgent`，默认 `2.23.0`）；不带该前缀请求 Gemini 4 会 404。
+2. **禁止在 `credentials.model_mapping` 写裸名自映射**：如 `"gemini-4-argon": "gemini-4-argon"`。必须映射到具体档位 `-high` / `-medium` / `-low`（或 `-xhigh` 等有效变体），否则上游拒绝或行为异常。历史实测雷区。
+3. **fake-429 触发句在 system prompt 任意位置都生效**（不只句首）。扩展 `upstream_trigger_filter.go` 必须回归已有规则：2026-11-24 提交 `ad8f12422` 曾误删 `You are Claude Code` 全局规则；当前 `c453e5ac4` 已恢复“任意位置”过滤，改动前先跑 `go test -tags=unit ./internal/pkg/antigravity/...`。
+4. **香港直连 Google Antigravity 被地域拒**：返回 400 `User location is not supported for the API use.`。验出口必须用一次**真实推理调用**；`/v1/models` 的 401/404 只能证明鉴权/路由，不能证明出口可用。
+5. **Gemini 4 内置思考模型预算**：`gemini-4-hydrogen` / `gemini-4-neon` 在复杂任务上思考消耗约 6k–11.5k tokens；客户端须保证 `max_tokens >= 20480`、超时 `>= 240s`。DeepSeek 精确 ID 为 `deepseek-v4.1-flash-1017`（缺日期后缀会 404）。
+6. **直接改 Postgres 后必须清理 Redis `sched:*` 快照并重启进程**：否则调度读旧快照。操作前核对库名 `genur_prod`，避免写进同名副本库。
+7. **后端编译顺序**：必须先 `pnpm --dir frontend run build`，再 `go build -tags=embed`；缺 embed 时 `/admin` 404。Go 单测统一带 `-tags=unit`。
+8. **`platform=openai` 下混有国产 OpenAI 兼容账号**：统计与绑代理时须按账号名与 `deleted_at` 区分，不可只看平台字段。
+9. **协议与调度已知边界**：
+   - `/v1/responses` 转 Chat 目前无多模态剥图开关；
+   - 分组号池按 sticky / 优先级 / 负载 / LRU 调度，而非按剩余额度均摊；
+   - WB（CodeBuddy CLI）共享端口池硬上限 4 个，超限时 CLI 以 0 字节退出且 `rc=0`、无 stderr；fork 已改为父进程预申请端口（`backend/internal/service/wb_cli_runner.go`），但外部进程仍有抢占窗口。
+10. **中转“降智”排查序**：实际命中的上游 model → `reasoning.effort` 是否透传 → 协议转换损耗 → 机房 IP 风控。不要先改提示词或模型映射。
+
+## 5. 当前挂账与技术债索引
+
+1. **迁移测试缺口**：fork 自有 `248_channel_account_stats_time_pricing.sql`、`249_pricing_currency.sql` 未见对应 `*_migration_test.go`；且与上游 `248` / `249` / `251` 存在同号并存，新增迁移须取最大值 +1。
+2. **平台登记缺口**：`PlatformWB` / `PlatformQoder` / `PlatformMimo` 未登记进 `platforms.go` 的 `platformList`（后两者仅通过 `IsGroupPlatform` 可用）。
+3. **集成测试缺口**：`test/RTM.md` 已固定行号与用例设计（4 行），但仓库尚无集成测试套件与运行入口。
+4. **备份风险**：生产数据库备份与数据同盘，缺异地副本。
+5. **历史红测基线**：`internal/service` 有 5 个既有失败用例（记录于 `0.2.24-genur.11` 升级验证）；验收只认“无新增失败”。
+6. **成本倍率待核**：2026-11-30 用量对账发现 `WB Beta` / `WB Alpha` / `无限（Openai协议）` 三个分组在 `deepseek-v4.1-flash-1017` 上 `account_cost` 约为 `actual_cost` 的 6.68 倍，疑为倍率配置问题，待业务核查后修正，不由智能体擅自改生产数据。
+
+## 6. 维护与使用约定
+
+- 本文件是项目决策的单一真相源；需求/批次档（`docs/requirements/`、`docs/batches/`）只是本地过程记录，不入库。
+- 新会话/新智能体进入仓库：先读本文件与 `AGENTS.md`，再读 `DEV_GUIDE.md` 和 `docs/SUPERAGENT.md`。
+- 任何与本文件冲突的旧记录，以更新、证据更充分者为准，并在变更时直接修订本文件。
+- 严禁把密钥、API Key、密码、JWT、Cookie、数据库连接串或账号凭据写入本文件。
