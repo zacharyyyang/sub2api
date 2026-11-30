@@ -336,7 +336,6 @@ func TestAccountHandlerGetAvailableModels_GeminiGoogleOneUsesConservativeCatalog
 		"gemini-3-pro-preview",
 		"gemini-3.1-pro-preview",
 		"gemini-3.1-pro-preview-customtools",
-		"gemini-3.5-flash",
 	}, ids)
 	require.NotContains(t, ids, "gemini-2.5-flash-image")
 }
@@ -693,7 +692,6 @@ func TestAccountHandlerGetAvailableModels_ExplicitModelMappingvsDefaultFallback(
 			"gemini-3-pro-preview",
 			"gemini-3.1-pro-preview",
 			"gemini-3.1-pro-preview-customtools",
-			"gemini-3.5-flash",
 		}, ids)
 	})
 
@@ -726,8 +724,11 @@ func TestAccountHandlerGetAvailableModels_ExplicitModelMappingvsDefaultFallback(
 		for _, m := range resp.Data {
 			ids = append(ids, m.ID)
 		}
-		require.Contains(t, ids, "gemini-2.5-flash")
-		require.Contains(t, ids, "gemini-2.5-pro")
+		// GoogleOne 之外走 geminicli.DefaultModels：不含 2.5 代（该代仅 GoogleOne 保守目录保留），
+		// 含 3.1+ 与 Gemini 4 条目。
+		require.NotContains(t, ids, "gemini-2.5-flash")
+		require.NotContains(t, ids, "gemini-2.5-pro")
+		require.Contains(t, ids, "gemini-3.1-pro-preview")
 		require.Contains(t, ids, "gemini-3.5-flash")
 	})
 }

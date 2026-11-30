@@ -500,7 +500,7 @@ func TestPricingRequestAndResponse_UltrafastMultiplier(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(`{"models":["gpt-6-astra"],"ultrafast_multiplier":1.25}`), &req))
 	pricing := pricingRequestToService([]channelModelPricingRequest{req}, true)
 	require.Equal(t, float64Ptr(1.25), pricing[0].UltrafastMultiplier)
-	got := pricingToResponse(&pricing[0])
+	got := pricingToResponse(&pricing[0], service.PlatformAnthropic)
 	require.Equal(t, float64Ptr(1.25), got.UltrafastMultiplier)
 	data, err := json.Marshal(got)
 	require.NoError(t, err)

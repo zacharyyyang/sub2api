@@ -52,7 +52,7 @@ func (r *displayNameGroupRepoStub) ListWithFilters(
 func newDisplayNameAdminGroupRouter(repo *displayNameGroupRepoStub) *gin.Engine {
 	svc := service.NewAdminService(
 		&config.Config{RunMode: config.RunModeStandard},
-		nil, repo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+		nil, repo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
 	)
 	h := NewGroupHandlerWithConfig(svc, nil, nil, &config.Config{RunMode: config.RunModeStandard})
 	r := gin.New()

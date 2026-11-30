@@ -1109,5 +1109,7 @@ func isAntigravityGeminiModel(model string) bool {
 		return false
 	}
 	detected, ok := service.DetectModelPlatform(trimmed)
-	return ok && detected == service.PlatformGemini
+	// Gemini 4 系列（gemini-4-*）在 DetectModelPlatform 里判为 Antigravity（fork 定制），
+	// 这里同样接受，否则 composite→antigravity 的 Gemini 4 详情查询会被 400 拒绝。
+	return ok && (detected == service.PlatformGemini || detected == service.PlatformAntigravity)
 }

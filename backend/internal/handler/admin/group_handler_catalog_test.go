@@ -52,7 +52,7 @@ func (r *catalogGroupRepoStub) ListWithFilters(
 func newCatalogAdminGroupRouter(repo *catalogGroupRepoStub) *gin.Engine {
 	cfg := &config.Config{RunMode: config.RunModeStandard}
 	svc := service.NewAdminService(
-		cfg, nil, repo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+		cfg, nil, repo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
 	)
 	h := NewGroupHandlerWithConfig(svc, nil, nil, cfg)
 	r := gin.New()

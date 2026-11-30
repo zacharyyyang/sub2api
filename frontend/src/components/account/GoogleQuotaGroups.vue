@@ -9,6 +9,7 @@
         :key="window.bucket_id"
         :label="windowLabel(window)"
         :utilization="window.utilization"
+        precise-percent
         :resets-at="window.reset_time"
         :color="groupColor(group.kind)"
       />
