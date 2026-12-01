@@ -284,7 +284,12 @@ func (s *AntigravityGatewayService) handleAntigravityModelRateLimitBeforePolicy(
 // mapAntigravityModel 获取映射后的模型名
 // 完全依赖映射配置：账户映射（通配符）→ 默认映射兜底（DefaultAntigravityModelMapping）
 // 注意：返回空字符串表示模型不被支持，调度时会过滤掉该账号
+// 返回前把 gemini-3.8-flash 家族统一收敛到唯一存活的 -tiered（见 normalizeAntigravityGemini38FlashUpstream）。
 func mapAntigravityModel(account *Account, requestedModel string) string {
+	return normalizeAntigravityGemini38FlashUpstream(mapAntigravityModelRaw(account, requestedModel))
+}
+
+func mapAntigravityModelRaw(account *Account, requestedModel string) string {
 	if account == nil {
 		return ""
 	}
@@ -327,6 +332,8 @@ func (s *AntigravityGatewayService) getMappedModel(account *Account, requestedMo
 // （gemini-3.x-flash）解析到上游目录里真实存在的 -low/-medium/-high/-tiered 变体。
 // Antigravity 目录只登记带后缀的变体，裸名直接转发会被上游以
 // 404 "Requested entity was not found." 拒绝，因此所有转发入口都必须经过这一步。
+// gemini-3.8-flash 家族是例外：上游只剩 gemini-3.8-flash-tiered，任何别名都收敛到它，
+// 档位由调用方另行写入 thinkingLevel。
 // thinkingLevel 为空时按 high 兜底；调用方可按自身协议传入推导出的档位。
 func (s *AntigravityGatewayService) getMappedModelForThinkingLevel(account *Account, requestedModel string, thinkingLevel string) string {
 	if mapped, ok := resolveGeminiThinkingVariantForLevel(account, requestedModel, thinkingLevel); ok {

@@ -321,12 +321,33 @@ func TestEnsureCompositeTargetPlatformRoutesGemini4ToAntigravity(t *testing.T) {
 	}
 }
 
-func TestEnsureCompositeTargetPlatformKeepsGeminiForGemini3(t *testing.T) {
+func TestEnsureCompositeTargetPlatformRoutesGemini38FlashToAntigravity(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	// gemini-3.8-flash 家族只由 Antigravity 承载；composite 分组必须显式解析到
+	// antigravity，否则 detector 会把请求送进没有账号的 Gemini 平台并 503。
+	for _, model := range []string{
+		"gemini-3.8-flash",
+		"gemini-3.8-flash-tiered",
+		"gemini-3.8-flash-low",
+		"gemini-3.8-flash-medium",
+		"gemini-3.8-flash-high",
+	} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest("POST", "/v1/messages", nil)
+		apiKey := &service.APIKey{Group: &service.Group{Platform: service.PlatformComposite}}
+		ensureCompositeTargetPlatform(c, apiKey, model)
+		platform, ok := service.ResolvedTargetPlatformFromContext(c.Request.Context())
+		require.True(t, ok, "model=%s", model)
+		require.Equal(t, service.PlatformAntigravity, platform, "model=%s", model)
+	}
+}
+
+func TestEnsureCompositeTargetPlatformKeepsGeminiForGemini37(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest("POST", "/v1/messages", nil)
 	apiKey := &service.APIKey{Group: &service.Group{Platform: service.PlatformComposite}}
-	ensureCompositeTargetPlatform(c, apiKey, "gemini-3.8-flash")
+	ensureCompositeTargetPlatform(c, apiKey, "gemini-3.7-flash")
 	platform, ok := service.ResolvedTargetPlatformFromContext(c.Request.Context())
 	require.True(t, ok)
 	require.Equal(t, service.PlatformGemini, platform)

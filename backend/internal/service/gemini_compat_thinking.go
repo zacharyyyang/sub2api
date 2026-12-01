@@ -166,10 +166,49 @@ func geminiThinkingLevelFor(model string, intent claudeThinkingIntent) string {
 	if tier == "minimal" && !isFlash {
 		tier = "low"
 	}
+	// gemini-3.8-flash-tiered 拒绝 thinkingLevel=minimal（上游 400 Thinking level
+	// MINIMAL is not supported for this model），最低只能用 low。其余模型（含真正的
+	// Gemini API 上的 gemini-3.8-flash）保持原有 minimal 语义不变。
+	if isAntigravityGemini38FlashTieredModel(name) && tier == "minimal" {
+		tier = "low"
+	}
 	if tier == "medium" && !isFlash && !strings.HasPrefix(name, "gemini-3.1-pro") && name != "gemini-4-carbon" {
 		tier = "high"
 	}
 	return tier
+}
+
+// gemini38FlashCompatThinkingLevel 推导写入 gemini-3.8-flash-tiered 的 thinkingLevel。
+// 优先级：显式 effort / thinking 配置 > 正 budget_tokens 阈值 > 旧后缀隐含档位。
+// 返回空串表示客户端没有任何档位意图，保留上游默认档（不写 thinkingLevel）。
+// 该模型不接受 minimal，none/minimal/low 一律落 low。
+func gemini38FlashCompatThinkingLevel(requestedModel string, intent claudeThinkingIntent) string {
+	tier := intent.tier
+	if tier == "" && intent.budgetTokens > 0 {
+		switch {
+		case intent.budgetTokens <= geminiThinkingBudgetLowMax:
+			tier = "low"
+		case intent.budgetTokens <= geminiThinkingBudgetMediumMax:
+			tier = "medium"
+		default:
+			tier = "high"
+		}
+	}
+	if tier == "" {
+		if implied, ok := gemini38FlashLegacySuffixLevel(requestedModel); ok {
+			tier = implied
+		}
+	}
+	switch tier {
+	case "none", "minimal", "low":
+		return "low"
+	case "medium":
+		return "medium"
+	case "high", "xhigh", "max":
+		return "high"
+	default:
+		return ""
+	}
 }
 
 // geminiThinkingBudgetFor 把思考意图映射为 Gemini 2.5 的 thinkingBudget；ok=false 表示交给
@@ -230,7 +269,9 @@ func geminiModelSupportsIncludeThoughts(model string, param geminiThinkingParam)
 // applyGeminiCompatThinkingConfig 把兼容入口（Anthropic 形态请求体）的思考意图写进转换后的
 // Gemini 请求 generationConfig.thinkingConfig。includeThoughts 为 true 时要求上游返回
 // 思考摘要（thought=true 的 part）；思考被关闭（预算为 0）时不要求。
-func applyGeminiCompatThinkingConfig(geminiReq, claudeBody []byte, upstreamModel string, includeThoughts bool) []byte {
+// requestedModel 是客户端原始请求名（可能是 composite 路由改写后的上游名），用于继承
+// gemini-3.8-flash 旧后缀（-low/-medium/-high）隐含的档位意图。
+func applyGeminiCompatThinkingConfig(geminiReq, claudeBody []byte, upstreamModel, requestedModel string, includeThoughts bool) []byte {
 	param := geminiThinkingParamForModel(upstreamModel)
 	if !geminiModelSupportsIncludeThoughts(upstreamModel, param) {
 		return geminiReq
@@ -238,7 +279,13 @@ func applyGeminiCompatThinkingConfig(geminiReq, claudeBody []byte, upstreamModel
 	intent := parseClaudeThinkingIntent(claudeBody)
 	out := geminiReq
 	thinkingOff := false
-	if param != geminiThinkingParamNone && !geminiModelNameCarriesThinkingTier(upstreamModel) {
+	if isAntigravityGemini38FlashTieredModel(upstreamModel) {
+		// 唯一存活的 tiered 模型没有名内档位，必须用 thinkingLevel 承载；
+		// 永不发送 minimal（上游 400）。
+		if level := gemini38FlashCompatThinkingLevel(requestedModel, intent); level != "" {
+			out = setGeminiThinkingField(out, "thinkingLevel", level)
+		}
+	} else if param != geminiThinkingParamNone && !geminiModelNameCarriesThinkingTier(upstreamModel) {
 		switch param {
 		case geminiThinkingParamLevel:
 			if level := geminiThinkingLevelFor(upstreamModel, intent); level != "" {
@@ -255,6 +302,26 @@ func applyGeminiCompatThinkingConfig(geminiReq, claudeBody []byte, upstreamModel
 		out = setGeminiThinkingField(out, "includeThoughts", true)
 	}
 	return out
+}
+
+// applyAntigravityGemini38FlashThinkingBody 规范 Gemini 原生请求体（generationConfig）：
+//   - thinkingLevel "minimal"/"none" 会被 gemini-3.8-flash-tiered 以 400 拒绝，改写为 "low"；
+//   - 客户端未指定 thinkingLevel、但请求模型名带已下线的旧后缀 -low/-medium/-high 时，
+//     补写该后缀隐含的档位，避免静默丢掉档位意图。
+func applyAntigravityGemini38FlashThinkingBody(body []byte, requestedModel, upstreamModel string) []byte {
+	if !isAntigravityGemini38FlashTieredModel(upstreamModel) {
+		return body
+	}
+	level := strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, "generationConfig.thinkingConfig.thinkingLevel").String()))
+	switch level {
+	case "minimal", "none":
+		return setGeminiThinkingField(body, "thinkingLevel", "low")
+	case "":
+		if implied, ok := gemini38FlashLegacySuffixLevel(requestedModel); ok {
+			return setGeminiThinkingField(body, "thinkingLevel", implied)
+		}
+	}
+	return body
 }
 
 func setGeminiThinkingField(body []byte, field string, value any) []byte {

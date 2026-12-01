@@ -240,6 +240,11 @@ func TestConfiguredUpstreamModelsForCapabilitySyncSkipsInjectedAntigravityPassth
 	require.ElementsMatch(t, []string{"gemini-3.8-flash-high", "gemini-3.8-flash-tiered", "gemini-3.6-flash-low"}, got)
 
 	// 空映射走默认目录，其中的同名条目不是运行时补齐。
+	// gemini-3.8-flash 家族已收敛到唯一存活的 tiered，能力同步只应看到它。
 	empty := &Account{Platform: PlatformAntigravity, Credentials: map[string]any{}}
-	require.Contains(t, configuredUpstreamModelsForCapabilitySync(empty), "gemini-3.8-flash-low")
+	defaults := configuredUpstreamModelsForCapabilitySync(empty)
+	require.Contains(t, defaults, "gemini-3.8-flash-tiered")
+	require.NotContains(t, defaults, "gemini-3.8-flash-low")
+	require.NotContains(t, defaults, "gemini-3.8-flash-medium")
+	require.NotContains(t, defaults, "gemini-3.8-flash-high")
 }

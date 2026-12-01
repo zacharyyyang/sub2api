@@ -72,33 +72,33 @@ func TestResolveGeminiThinkingVariant(t *testing.T) {
 		want      string
 		wantMatch bool
 	}{
-		{"agy high (-1) -> -high", catalog, "gemini-3.8-flash", budget("-1"), "gemini-3.8-flash-high", true},
-		{"agy medium (4000) -> -medium", catalog, "gemini-3.8-flash", budget("4000"), "gemini-3.8-flash-medium", true},
-		{"agy low (1000) -> -low", catalog, "gemini-3.8-flash", budget("1000"), "gemini-3.8-flash-low", true},
-		{"models/ prefix stripped", catalog, "models/gemini-3.8-flash", budget("1000"), "gemini-3.8-flash-low", true},
-		{"no thinkingConfig -> -high", catalog, "gemini-3.8-flash", []byte(`{"contents":[]}`), "gemini-3.8-flash-high", true},
+		{"agy high (-1) -> -tiered", catalog, "gemini-3.8-flash", budget("-1"), "gemini-3.8-flash-tiered", true},
+		{"agy medium (4000) -> -tiered", catalog, "gemini-3.8-flash", budget("4000"), "gemini-3.8-flash-tiered", true},
+		{"agy low (1000) -> -tiered", catalog, "gemini-3.8-flash", budget("1000"), "gemini-3.8-flash-tiered", true},
+		{"models/ prefix stripped", catalog, "models/gemini-3.8-flash", budget("1000"), "gemini-3.8-flash-tiered", true},
+		{"no thinkingConfig -> -tiered", catalog, "gemini-3.8-flash", []byte(`{"contents":[]}`), "gemini-3.8-flash-tiered", true},
 		{"only -high exists: low request degrades to high", map[string]string{
 			"gemini-3.5-flash-high": "gemini-3.5-flash-high",
 		}, "gemini-3.5-flash", budget("1000"), "gemini-3.5-flash-high", true},
 		// gemini-3.6/3.7/3.8-flash 的四个变体会被 resolveModelMapping 自动补齐（存量显式映射账号的兼容透传）。
 		{"injected default variants are usable", catalog, "gemini-3.6-flash", budget("1000"), "gemini-3.6-flash-low", true},
-		{"already suffixed: untouched", catalog, "gemini-3.8-flash-low", budget("-1"), "", false},
+		{"retired suffix still resolves to tiered", catalog, "gemini-3.8-flash-low", budget("-1"), "gemini-3.8-flash-tiered", true},
 		{"bare name explicitly mapped: untouched", catalog, "gemini-2.5-flash", budget("-1"), "", false},
 		{"no variants in mapping: untouched", catalog, "gemini-9.9-flash", budget("-1"), "", false},
 		{"non-gemini model: untouched", catalog, "claude-sonnet-4-6", budget("-1"), "", false},
-		{"explicit bare alias wins over variants", map[string]string{
+		{"explicit bare alias to tiered resolves to tiered", map[string]string{
 			"gemini-3.8-flash":      "gemini-3.8-flash-tiered",
 			"gemini-3.8-flash-high": "gemini-3.8-flash-high",
-		}, "gemini-3.8-flash", budget("-1"), "", false},
+		}, "gemini-3.8-flash", budget("-1"), "gemini-3.8-flash-tiered", true},
 		{"variant value is itself a mapping target", map[string]string{
 			"gemini-3.8-flash-high": "gemini-3.8-flash-tiered",
 		}, "gemini-3.8-flash", budget("-1"), "gemini-3.8-flash-tiered", true},
 		// 前端持久化的默认目录含裸名自映射；-low 由默认透传补齐，按预算命中。
-		{"persisted default bare identity passthrough still resolves when variants exist", map[string]string{
+		{"persisted legacy 3.8 variants all resolve to tiered", map[string]string{
 			"gemini-3.8-flash":      "gemini-3.8-flash",
 			"gemini-3.8-flash-low":  "gemini-3.8-flash-low",
 			"gemini-3.8-flash-high": "gemini-3.8-flash-high",
-		}, "gemini-3.8-flash", budget("1000"), "gemini-3.8-flash-low", true},
+		}, "gemini-3.8-flash", budget("1000"), "gemini-3.8-flash-tiered", true},
 		{"bare-only mapping without suffixed keys: resolves built-in thinking variant", map[string]string{
 			"gemini-4-argon": "gemini-4-argon-high",
 			"gemini-3.1-pro": "gemini-pro-agent",
@@ -126,7 +126,7 @@ func TestResolveGeminiThinkingVariant(t *testing.T) {
 			"gemini-3.7-flash-medium": "gemini-3.7-flash-medium",
 		}, "gemini-3.7-flash", budget("4000"), "gemini-3.7-flash-medium", true},
 		// 空 credentials 映射保留默认目录兼容行为。
-		{"empty mapping falls back to default catalog", map[string]string{}, "gemini-3.8-flash", budget("-1"), "gemini-3.8-flash-high", true},
+		{"empty mapping falls back to default catalog", map[string]string{}, "gemini-3.8-flash", budget("-1"), "gemini-3.8-flash-tiered", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -196,10 +196,10 @@ func TestResolveGeminiThinkingVariantForLevel_CompatPathResolvesBareModel(t *tes
 	account := newAntigravityAccountWithMapping(catalog)
 
 	for _, tc := range []struct{ level, want string }{
-		{"low", "gemini-3.8-flash-low"},
-		{"medium", "gemini-3.8-flash-medium"},
-		{"high", "gemini-3.8-flash-high"},
-		{"", "gemini-3.8-flash-high"},
+		{"low", "gemini-3.8-flash-tiered"},
+		{"medium", "gemini-3.8-flash-tiered"},
+		{"high", "gemini-3.8-flash-tiered"},
+		{"", "gemini-3.8-flash-tiered"},
 	} {
 		t.Run("level="+tc.level, func(t *testing.T) {
 			got, matched := resolveGeminiThinkingVariantForLevel(account, "gemini-3.8-flash", tc.level)
@@ -208,10 +208,10 @@ func TestResolveGeminiThinkingVariantForLevel_CompatPathResolvesBareModel(t *tes
 		})
 	}
 
-	t.Run("already suffixed model is untouched", func(t *testing.T) {
+	t.Run("retired suffix still resolves to tiered", func(t *testing.T) {
 		got, matched := resolveGeminiThinkingVariantForLevel(account, "gemini-3.8-flash-high", "low")
-		require.False(t, matched)
-		require.Empty(t, got)
+		require.True(t, matched)
+		require.Equal(t, "gemini-3.8-flash-tiered", got)
 	})
 }
 
@@ -234,23 +234,26 @@ func TestGetMappedModelResolvesBareGeminiModelForAllEntrypoints(t *testing.T) {
 		"gemini-3.8-flash-high":   "gemini-3.8-flash-high",
 	})
 
-	t.Run("default entrypoint falls back to high", func(t *testing.T) {
-		require.Equal(t, "gemini-3.8-flash-high", svc.getMappedModel(account, "gemini-3.8-flash"))
+	t.Run("default entrypoint resolves to tiered", func(t *testing.T) {
+		require.Equal(t, "gemini-3.8-flash-tiered", svc.getMappedModel(account, "gemini-3.8-flash"))
 	})
 
-	t.Run("caller supplied level wins", func(t *testing.T) {
-		require.Equal(t, "gemini-3.8-flash-low",
+	t.Run("caller supplied level still lands on tiered", func(t *testing.T) {
+		// 上游只剩 tiered；档位由 thinkingLevel 承载，不再体现在模型名上。
+		require.Equal(t, "gemini-3.8-flash-tiered",
 			svc.getMappedModelForThinkingLevel(account, "gemini-3.8-flash", "low"))
-		require.Equal(t, "gemini-3.8-flash-medium",
+		require.Equal(t, "gemini-3.8-flash-tiered",
 			svc.getMappedModelForThinkingLevel(account, "gemini-3.8-flash", "medium"))
 	})
 
 	t.Run("models/ prefix is handled", func(t *testing.T) {
-		require.Equal(t, "gemini-3.8-flash-high", svc.getMappedModel(account, "models/gemini-3.8-flash"))
+		require.Equal(t, "gemini-3.8-flash-tiered", svc.getMappedModel(account, "models/gemini-3.8-flash"))
 	})
 
-	t.Run("suffixed model keeps normal mapping", func(t *testing.T) {
-		require.Equal(t, "gemini-3.8-flash-low", svc.getMappedModel(account, "gemini-3.8-flash-low"))
+	t.Run("retired suffixed model collapses to tiered", func(t *testing.T) {
+		require.Equal(t, "gemini-3.8-flash-tiered", svc.getMappedModel(account, "gemini-3.8-flash-low"))
+		require.Equal(t, "gemini-3.8-flash-tiered", svc.getMappedModel(account, "gemini-3.8-flash-medium"))
+		require.Equal(t, "gemini-3.8-flash-tiered", svc.getMappedModel(account, "gemini-3.8-flash-high"))
 	})
 
 	t.Run("unsupported model still reports unsupported", func(t *testing.T) {

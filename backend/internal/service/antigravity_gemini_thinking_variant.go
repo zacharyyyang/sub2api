@@ -30,7 +30,111 @@ var geminiThinkingVariantSuffixes = []string{"-low", "-medium", "-high", "-tiere
 const (
 	geminiThinkingBudgetLowMax    = 1024
 	geminiThinkingBudgetMediumMax = 8192
+
+	// AntigravityGemini38FlashTieredModel 是 gemini-3.8-flash 家族唯一存活的上游模型。
+	// 上游已下线 -low / -medium / -high 变体（调用即 404 "Requested entity was not
+	// found."），思考深度改由 generationConfig.thinkingConfig.thinkingLevel 控制。
+	AntigravityGemini38FlashTieredModel = "gemini-3.8-flash-tiered"
 )
+
+// antigravityGemini38FlashFamilyModels 是 gemini-3.8-flash 家族的全部对外名字。
+var antigravityGemini38FlashFamilyModels = []string{
+	"gemini-3.8-flash",
+	"gemini-3.8-flash-low",
+	"gemini-3.8-flash-medium",
+	"gemini-3.8-flash-high",
+	"gemini-3.8-flash-tiered",
+}
+
+func normalizeAntigravityModelNameForFamily(model string) string {
+	return strings.ToLower(strings.TrimSpace(strings.TrimPrefix(model, "models/")))
+}
+
+// isAntigravityGemini38FlashFamilyModel 判断模型名是否属于 gemini-3.8-flash 家族
+// （裸名、-tiered 或已下线的 -low/-medium/-high 旧后缀）。
+func isAntigravityGemini38FlashFamilyModel(model string) bool {
+	name := normalizeAntigravityModelNameForFamily(model)
+	for _, family := range antigravityGemini38FlashFamilyModels {
+		if name == family {
+			return true
+		}
+	}
+	return false
+}
+
+// isAntigravityGemini38FlashTieredModel 判断上游模型名是否为唯一存活的 tiered 变体。
+func isAntigravityGemini38FlashTieredModel(model string) bool {
+	return normalizeAntigravityModelNameForFamily(model) == AntigravityGemini38FlashTieredModel
+}
+
+// gemini38FlashLegacySuffixLevel 返回已下线旧后缀隐含的思考档位（low/medium/high）。
+// 裸名与 -tiered 没有隐含档位，返回 false。
+func gemini38FlashLegacySuffixLevel(model string) (string, bool) {
+	name := normalizeAntigravityModelNameForFamily(model)
+	for _, item := range []struct {
+		suffix string
+		level  string
+	}{
+		{suffix: "-low", level: "low"},
+		{suffix: "-medium", level: "medium"},
+		{suffix: "-high", level: "high"},
+	} {
+		if name == "gemini-3.8-flash"+item.suffix {
+			return item.level, true
+		}
+	}
+	return "", false
+}
+
+// normalizeAntigravityGemini38FlashUpstream 把 gemini-3.8-flash 家族任何成员统一收敛到
+// 唯一存活的上游模型 gemini-3.8-flash-tiered；其它模型原样返回。
+func normalizeAntigravityGemini38FlashUpstream(model string) string {
+	if !isAntigravityGemini38FlashFamilyModel(model) {
+		return model
+	}
+	return AntigravityGemini38FlashTieredModel
+}
+
+// resolveAntigravityGemini38FlashUpstream 在账号映射认领 gemini-3.8-flash 家族时，把家族
+// 任何成员（裸名 / -tiered / 旧 -low/-medium/-high）解析到唯一存活的 tiered 模型。
+// 显式把裸名重定向到家族之外的映射仍被尊重（返回 false，交由常规映射处理）。
+func resolveAntigravityGemini38FlashUpstream(account *Account, requestedModel string) (string, bool) {
+	if account == nil {
+		return "", false
+	}
+	if !isAntigravityGemini38FlashFamilyModel(requestedModel) {
+		return "", false
+	}
+	mapping := account.GetModelMapping()
+	if len(mapping) == 0 {
+		return "", false
+	}
+	claimed := false
+	for _, family := range antigravityGemini38FlashFamilyModels {
+		if mapped, ok := resolveRequestedModelInMapping(mapping, family); ok && strings.TrimSpace(mapped) != "" {
+			claimed = true
+			break
+		}
+	}
+	if !claimed {
+		return "", false
+	}
+	// 请求名本身命中显式/通配映射且目标是家族之外的模型时，尊重显式重定向。
+	if requestedMapped, ok := resolveRequestedModelInMapping(mapping, normalizeAntigravityModelNameForFamily(requestedModel)); ok {
+		requestedMapped = strings.TrimSpace(requestedMapped)
+		if requestedMapped != "" && !isAntigravityGemini38FlashFamilyModel(requestedMapped) {
+			return "", false
+		}
+	}
+	if bareMapped, ok := resolveRequestedModelInMapping(mapping, "gemini-3.8-flash"); ok {
+		bareMapped = strings.TrimSpace(bareMapped)
+		if bareMapped != "" && !isAntigravityGemini38FlashFamilyModel(bareMapped) {
+			// 管理员把裸名显式重定向到家族之外的模型：尊重显式配置。
+			return "", false
+		}
+	}
+	return AntigravityGemini38FlashTieredModel, true
+}
 
 type geminiThinkingConfigProbe struct {
 	GenerationConfig struct {
@@ -171,6 +275,11 @@ func isSameFamilyThinkingVariantTarget(model, mapped string) bool {
 	if mapped == "" || mapped == model {
 		return true
 	}
+	// gemini-3.8-flash 家族只剩 tiered 一个上游模型，裸名指向家族内任何成员（尤其
+	// gemini-3.8-flash-tiered）都视为“声明家族归属”，仍按请求档位动态解析。
+	if isAntigravityGemini38FlashFamilyModel(model) && isAntigravityGemini38FlashFamilyModel(mapped) {
+		return true
+	}
 	for _, level := range []string{"high", "medium", "low"} {
 		if mapped == model+"-"+level {
 			return true
@@ -186,7 +295,13 @@ func isSameFamilyThinkingVariantTarget(model, mapped string) bool {
 // 为已知支持多档思考的 Gemini / Claude 5.5 裸模型直接解析出上游真实变体名。
 func resolveBuiltInGeminiThinkingVariant(model, level string) (string, bool) {
 	switch model {
-	case "gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash":
+	case "gemini-3.8-flash":
+		// 上游只剩 gemini-3.8-flash-tiered；档位由 thinkingLevel 承载，不再按名选档。
+		switch level {
+		case "low", "medium", "high", "tiered":
+			return AntigravityGemini38FlashTieredModel, true
+		}
+	case "gemini-3.6-flash", "gemini-3.7-flash":
 		switch level {
 		case "low", "medium", "high", "tiered":
 			return model + "-" + level, true
@@ -323,6 +438,11 @@ func resolveGeminiThinkingVariantForLevel(account *Account, requestedModel strin
 		return "", false
 	}
 	model := strings.TrimSpace(strings.TrimPrefix(requestedModel, "models/"))
+	// gemini-3.8-flash 家族（含旧 -low/-medium/-high 后缀）一律解析到唯一存活的
+	// gemini-3.8-flash-tiered；档位意图由调用方传给 thinkingLevel 写入逻辑。
+	if isAntigravityGemini38FlashFamilyModel(model) {
+		return resolveAntigravityGemini38FlashUpstream(account, model)
+	}
 	if !isAntigravityThinkingVariantFamily(model) || hasGeminiThinkingVariantSuffix(model) {
 		return "", false
 	}

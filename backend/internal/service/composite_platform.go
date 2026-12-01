@@ -146,6 +146,17 @@ func isAntigravityGemini4ModelNormalized(normalized string) bool {
 	return ok
 }
 
+// IsAntigravityGemini38FlashModel reports whether model belongs to the
+// gemini-3.8-flash family (bare, -tiered, or the retired -low/-medium/-high
+// suffixes). Like Gemini 4 these IDs are served by Antigravity in this
+// deployment; DetectModelPlatform must not classify them as Gemini API, or
+// composite groups without a Gemini-platform account fail closed with
+// "no available accounts".
+func IsAntigravityGemini38FlashModel(model string) bool {
+	canonical, _ := NormalizeInboundModelID(model)
+	return isAntigravityGemini38FlashFamilyModel(canonical)
+}
+
 // DetectModelPlatform maps common public model IDs to the concrete provider
 // platform used by sub2api. It intentionally returns false for ambiguous model
 // names so composite groups fail closed instead of guessing.
@@ -190,10 +201,10 @@ func DetectModelPlatform(model string) (string, bool) {
 	}
 
 	switch {
-	case isAntigravityGemini4ModelNormalized(normalized):
-		// Gemini 4（Argon/Carbon/Hydrogen/Neon）在当前部署只由 Antigravity 承载；
-		// 若按 gemini- 前缀判为 Gemini API，composite 分组的 detector 兜底会把请求
-		// 送进没有账号的 Gemini 平台。
+	case isAntigravityGemini4ModelNormalized(normalized), isAntigravityGemini38FlashFamilyModel(normalized):
+		// Gemini 4（Argon/Carbon/Hydrogen/Neon）与 gemini-3.8-flash 家族在当前部署
+		// 只由 Antigravity 承载；若按 gemini- 前缀判为 Gemini API，composite 分组的
+		// detector 兜底会把请求送进没有账号的 Gemini 平台。
 		return PlatformAntigravity, true
 	case strings.HasPrefix(normalized, "anthropic.claude-"),
 		strings.HasPrefix(normalized, "claude-"):

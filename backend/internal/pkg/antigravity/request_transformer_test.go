@@ -434,7 +434,7 @@ func TestBuildGenerationConfig_ThinkingDynamicBudget(t *testing.T) {
 				Thinking:  tt.thinking,
 				Output:    tt.output,
 			}
-			cfg := buildGenerationConfig(req)
+			cfg := buildGenerationConfig(req, "")
 			if cfg == nil {
 				t.Fatalf("expected non-nil generationConfig")
 			}

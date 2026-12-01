@@ -47,6 +47,10 @@ type TransformOptions struct {
 	// 为空时使用默认模板（包含 [IDENTITY_PATCH] 及 SYSTEM_PROMPT_BEGIN 标记）。
 	IdentityPatch string
 	EnableMCPXML  bool
+	// GeminiThinkingLevel 是客户端请求模型名隐含的思考档位（low/medium/high），
+	// 仅对 gemini-3.8-flash-tiered 生效：客户端没有显式 effort/thinking 时用它补写
+	// generationConfig.thinkingConfig.thinkingLevel（旧 -low/-medium/-high 后缀的意图）。
+	GeminiThinkingLevel string
 }
 
 func DefaultTransformOptions() TransformOptions {
@@ -141,7 +145,7 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 		reqCopy.Model = targetModel
 		reqForConfig = &reqCopy
 	}
-	generationConfig := buildGenerationConfig(reqForConfig)
+	generationConfig := buildGenerationConfig(reqForConfig, opts.GeminiThinkingLevel)
 
 	// 4. 构建 tools
 	tools := buildTools(claudeReq.Tools)
@@ -782,7 +786,58 @@ func carbonThinkingConfig(req *ClaudeRequest, bareModel bool) *GeminiThinkingCon
 	return cfg
 }
 
-func buildGenerationConfig(req *ClaudeRequest) *GeminiGenerationConfig {
+// gemini38FlashTieredThinkingConfig 为 gemini-3.8-flash-tiered 构建 thinkingConfig。
+// 上游实测只接受 thinkingLevel=low/medium/high（minimal 直接 400，不传时默认 ≈ medium）。
+// 档位优先级：output_config.effort > 正 thinking.budget_tokens 阈值 > 请求名旧后缀隐含档位；
+// 全部缺省时不写 thinkingLevel，保留上游默认档。
+func gemini38FlashTieredThinkingConfig(req *ClaudeRequest, impliedThinkingLevel string) *GeminiThinkingConfig {
+	cfg := &GeminiThinkingConfig{}
+	if isClaudeThinkingRequested(req, req.Model) {
+		cfg.IncludeThoughts = true
+	}
+	level := ""
+	if req.Output != nil {
+		switch strings.ToLower(strings.TrimSpace(req.Output.Effort)) {
+		case "none", "minimal", "low":
+			level = "low"
+		case "medium":
+			level = "medium"
+		case "high", "xhigh", "max":
+			level = "high"
+		}
+	}
+	if req.Thinking != nil {
+		if strings.EqualFold(strings.TrimSpace(req.Thinking.Type), "disabled") {
+			level = "low"
+		} else if level == "" && req.Thinking.Type == "enabled" && req.Thinking.BudgetTokens > 0 {
+			switch {
+			case req.Thinking.BudgetTokens <= 1024:
+				level = "low"
+			case req.Thinking.BudgetTokens <= 8192:
+				level = "medium"
+			default:
+				level = "high"
+			}
+		}
+	}
+	if level == "" {
+		switch strings.ToLower(strings.TrimSpace(impliedThinkingLevel)) {
+		case "low", "medium", "high":
+			level = strings.ToLower(strings.TrimSpace(impliedThinkingLevel))
+		}
+	}
+	if level == "minimal" || level == "none" {
+		// 防御：该模型不接受 minimal；任何来源都不允许把它写进上游请求。
+		level = "low"
+	}
+	cfg.ThinkingLevel = level
+	if !cfg.IncludeThoughts && cfg.ThinkingLevel == "" {
+		return nil
+	}
+	return cfg
+}
+
+func buildGenerationConfig(req *ClaudeRequest, impliedThinkingLevel string) *GeminiGenerationConfig {
 	maxLimit := maxOutputTokensLimit(req.Model)
 	config := &GeminiGenerationConfig{
 		MaxOutputTokens: defaultMaxOutputTokens, // 默认最大输出
@@ -806,8 +861,15 @@ func buildGenerationConfig(req *ClaudeRequest) *GeminiGenerationConfig {
 		config.ThinkingConfig = carbonThinkingConfig(req, carbonModel == "gemini-4-carbon")
 	}
 
+	// gemini-3.8-flash-tiered 与 Carbon 同理：档位只能用 thinkingLevel 表达，
+	// 上游已下线 -low/-medium/-high 变体，发 thinkingBudget 会无效或 400。
+	isGemini38FlashTiered := carbonModel == "gemini-3.8-flash-tiered"
+	if isGemini38FlashTiered {
+		config.ThinkingConfig = gemini38FlashTieredThinkingConfig(req, impliedThinkingLevel)
+	}
+
 	// Thinking 配置
-	if !isCarbon && isClaudeThinkingRequested(req, req.Model) {
+	if !isCarbon && !isGemini38FlashTiered && isClaudeThinkingRequested(req, req.Model) {
 		config.ThinkingConfig = &GeminiThinkingConfig{
 			IncludeThoughts: true,
 		}

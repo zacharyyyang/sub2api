@@ -98,9 +98,11 @@ func TestDefaultAntigravityModelMapping_Gemini37FlashModels(t *testing.T) {
 }
 
 func TestDefaultAntigravityModelMapping_Gemini38FlashModels(t *testing.T) {
+	// 上游已下线 -low/-medium/-high 变体（调用即 404），家族所有别名统一收敛到
+	// 唯一存活的 gemini-3.8-flash-tiered；档位改由 thinkingLevel 承载。
 	for _, model := range []string{"gemini-3.8-flash", "gemini-3.8-flash-high", "gemini-3.8-flash-low", "gemini-3.8-flash-medium", "gemini-3.8-flash-tiered"} {
-		if got := DefaultAntigravityModelMapping[model]; got != model {
-			t.Fatalf("expected %s to map to itself, got %q", model, got)
+		if got := DefaultAntigravityModelMapping[model]; got != "gemini-3.8-flash-tiered" {
+			t.Fatalf("expected %s to map to gemini-3.8-flash-tiered, got %q", model, got)
 		}
 	}
 }

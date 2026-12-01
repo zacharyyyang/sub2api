@@ -94,6 +94,11 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 	// Antigravity 上游要求必须包含身份提示词，否则会返回 429
 	transformOpts := s.getClaudeTransformOptions(ctx)
 	transformOpts.EnableIdentityPatch = true // 强制启用，Antigravity 上游必需
+	// 旧 -low/-medium/-high 后缀在映射阶段被收敛到 gemini-3.8-flash-tiered；
+	// 把后缀隐含的档位传给转换器，客户端未显式指定 effort 时补写 thinkingLevel。
+	if implied, ok := gemini38FlashLegacySuffixLevel(originalModel); ok && isAntigravityGemini38FlashTieredModel(mappedModel) {
+		transformOpts.GeminiThinkingLevel = implied
+	}
 
 	// 转换 Claude 请求为 Gemini 格式
 	geminiBody, err := antigravity.TransformClaudeToGeminiWithOptions(&claudeReq, projectID, mappedModel, transformOpts)

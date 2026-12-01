@@ -1,7 +1,7 @@
 # PROJECT_KB.md — GenUR 项目知识库
 
 > 维护对象：GenUR（本地仓库 `C:\AutoCoder\sub2api`，fork `zacharyyyang/sub2api`）。
-> 最后更新：2026-11-30
+> 最后更新：2026-12-01
 > 用途：后续所有会话与编码智能体的单一项目知识库。进入仓库先读本文件，再读 `AGENTS.md`。
 > 记录原则：只写经仓库文件、需求/批次档或实测核实的事实；不写密钥、令牌、密码、连接串等任何凭据原文；决策变更时同步更新本文件。
 
@@ -10,7 +10,7 @@
 本版于 2026-11-30 对照以下真实文件核实（非猜测）：
 
 - `backend/go.mod` → `go 1.27.4`
-- `backend/cmd/server/VERSION` → `0.2.26-genur.1`
+- `backend/cmd/server/VERSION` → `0.2.26-genur.3`
 - `backend/internal/domain/platforms.go` / `constants.go`
 - `backend/migrations/`（最大编号 `252`）
 - `backend/internal/pkg/antigravity/upstream_trigger_filter.go`
@@ -28,7 +28,7 @@ GenUR 是基于 sub2api 部署的自用模型中转平台（多上游模型统�
 | --- | --- |
 | 上游 | [Wei-Shaw/sub2api](https://github.com/Wei-Shaw/sub2api)，已合入 `v0.2.26`（merge 提交 `eec0c81a0`） |
 | fork | `zacharyyyang/sub2api`（origin）；upstream 指向 `wei-shaw/sub2api` |
-| 版本 | `backend/cmd/server/VERSION` = `0.2.26-genur.1` |
+| 版本 | `backend/cmd/server/VERSION` = `0.2.26-genur.3` |
 | 后端 | Go 1.27.4、Ent ORM、Gin、PostgreSQL、Redis |
 | 前端 | Vue 3 + pnpm；构建产物进 `backend/internal/web/dist` 供 `-tags=embed` 内嵌 |
 | 生产 | 阿里云香港 ECS `genoptima-ecs-hk`，域名 `ur.gen-optima.ai` |
@@ -75,6 +75,17 @@ GenUR 是基于 sub2api 部署的自用模型中转平台（多上游模型统�
 - 原因：按 `gemini-` 前缀判为 Gemini API 会让 composite 分组把请求送进没有账号的 Gemini 平台，fail closed 为 “no available accounts”。
 - 当前默认映射包含 `gemini-4-hydrogen`、`gemini-4-neon` 及其 `-low/-medium/-high/-xhigh` 等变体。
 
+### 3.3.1 Gemini 3.8 Flash 只剩 tiered，思考深度走 thinkingLevel
+
+- 2026-12-01 生产实测：Antigravity 上游已下线 `gemini-3.8-flash-low` / `-medium` / `-high`（调用即 404 `Requested entity was not found.`），仅存活 `gemini-3.8-flash-tiered`。
+- `gemini-3.8-flash` 家族任何别名（裸名、`-tiered`、旧 `-low`/`-medium`/`-high`）在 Antigravity 转发时一律收敛到 `gemini-3.8-flash-tiered`：`DefaultAntigravityModelMapping` 五个键全部映射到 tiered，`mapAntigravityModel` 与 `resolveGeminiThinkingVariantForLevel` 再做一层归一，账号显式旧映射也不会把死变体发上游。
+- 档位由 `generationConfig.thinkingConfig.thinkingLevel` 承载：`none`/`minimal`/`low`/`thinking.type=disabled` → `low`；`medium` → `medium`；`high`/`xhigh`/`max` → `high`；未指定任何意图时保留上游默认档（实测 ≈ medium，`thoughtsTokenCount` 900）。
+- 旧后缀隐含档位不丢弃：客户端请求 `gemini-3.8-flash-low`/`-medium`/`-high`（或 composite 路由把 `claude-haiku-5-5` 映射到 `gemini-3.8-flash-medium`）且未显式指定 effort 时，分别补写 `thinkingLevel` = low/medium/high。
+- 入口覆盖：Gemini 原生 v1beta（`antigravity_gateway_gemini.go`）、Chat Completions / Responses 兼容层（`antigravity_gateway_compat.go` + `gemini_compat_thinking.go`）、Claude Messages（`request_transformer.go` 的 `gemini38FlashTieredThinkingConfig`，参考 Carbon 语义，不再发 `thinkingBudget`）。
+- **严禁向 `gemini-3.8-flash-tiered` 发送 `thinkingLevel: minimal`**：上游返回 `HTTP 400: Thinking level MINIMAL is not supported for this model`；代码层已在三处入口做 minimal→low 改写。`gemini-3.6/3.7-flash`、`gemini-4-*` 行为不变。
+- Composite 平台归属：`DetectModelPlatform` 将 `gemini-3.8-flash` 家族判为 `PlatformAntigravity`（与 `IsAntigravityGemini4Model` 同构），修复多平台 composite 分组直接调用该模型时报 `503 No available accounts`；显式 composite 路由与账号级映射仍优先于 detector。
+- 版本：`0.2.26-genur.3`。
+
 ### 3.4 Antigravity fake-429 双防线
 
 1. **内容过滤**：`backend/internal/pkg/antigravity/upstream_trigger_filter.go`
@@ -102,15 +113,16 @@ GenUR 是基于 sub2api 部署的自用模型中转平台（多上游模型统�
 2. **禁止在 `credentials.model_mapping` 写裸名自映射**：如 `"gemini-4-argon": "gemini-4-argon"`。必须映射到具体档位 `-high` / `-medium` / `-low`（或 `-xhigh` 等有效变体），否则上游拒绝或行为异常。历史实测雷区。
 3. **fake-429 触发句在 system prompt 任意位置都生效**（不只句首）。扩展 `upstream_trigger_filter.go` 必须回归已有规则：2026-11-24 提交 `ad8f12422` 曾误删 `You are Claude Code` 全局规则；当前 `c453e5ac4` 已恢复“任意位置”过滤，改动前先跑 `go test -tags=unit ./internal/pkg/antigravity/...`。
 4. **香港直连 Google Antigravity 被地域拒**：返回 400 `User location is not supported for the API use.`。验出口必须用一次**真实推理调用**；`/v1/models` 的 401/404 只能证明鉴权/路由，不能证明出口可用。
-5. **Gemini 4 内置思考模型预算**：`gemini-4-hydrogen` / `gemini-4-neon` 在复杂任务上思考消耗约 6k–11.5k tokens；客户端须保证 `max_tokens >= 20480`、超时 `>= 240s`。DeepSeek 精确 ID 为 `deepseek-v4.1-flash-1017`（缺日期后缀会 404）。
-6. **直接改 Postgres 后必须清理 Redis `sched:*` 快照并重启进程**：否则调度读旧快照。操作前核对库名 `genur_prod`，避免写进同名副本库。
-7. **后端编译顺序**：必须先 `pnpm --dir frontend run build`，再 `go build -tags=embed`；缺 embed 时 `/admin` 404。Go 单测统一带 `-tags=unit`。
-8. **`platform=openai` 下混有国产 OpenAI 兼容账号**：统计与绑代理时须按账号名与 `deleted_at` 区分，不可只看平台字段。
-9. **协议与调度已知边界**：
+5. **`gemini-3.8-flash-tiered` 只认 thinkingLevel low/medium/high**：minimal 直接 400；旧 `-low/-medium/-high` 模型名已 404，任何代码路径都不得再把它们写给上游（映射层已统一收敛到 tiered，新增路径必须复用 `mapAntigravityModel` / `resolveGeminiThinkingVariantForLevel`）。
+6. **Gemini 4 内置思考模型预算**：`gemini-4-hydrogen` / `gemini-4-neon` 在复杂任务上思考消耗约 6k–11.5k tokens；客户端须保证 `max_tokens >= 20480`、超时 `>= 240s`。DeepSeek 精确 ID 为 `deepseek-v4.1-flash-1017`（缺日期后缀会 404）。
+7. **直接改 Postgres 后必须清理 Redis `sched:*` 快照并重启进程**：否则调度读旧快照。操作前核对库名 `genur_prod`，避免写进同名副本库。
+8. **后端编译顺序**：必须先 `pnpm --dir frontend run build`，再 `go build -tags=embed`；缺 embed 时 `/admin` 404。Go 单测统一带 `-tags=unit`。
+9. **`platform=openai` 下混有国产 OpenAI 兼容账号**：统计与绑代理时须按账号名与 `deleted_at` 区分，不可只看平台字段。
+10. **协议与调度已知边界**：
    - `/v1/responses` 转 Chat 目前无多模态剥图开关；
    - 分组号池按 sticky / 优先级 / 负载 / LRU 调度，而非按剩余额度均摊；
    - WB（CodeBuddy CLI）共享端口池硬上限 4 个，超限时 CLI 以 0 字节退出且 `rc=0`、无 stderr；fork 已改为父进程预申请端口（`backend/internal/service/wb_cli_runner.go`），但外部进程仍有抢占窗口。
-10. **中转“降智”排查序**：实际命中的上游 model → `reasoning.effort` 是否透传 → 协议转换损耗 → 机房 IP 风控。不要先改提示词或模型映射。
+11. **中转“降智”排查序**：实际命中的上游 model → `reasoning.effort` 是否透传 → 协议转换损耗 → 机房 IP 风控。不要先改提示词或模型映射。
 
 ## 5. 当前挂账与技术债索引
 

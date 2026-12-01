@@ -146,6 +146,10 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 
 	injectedBody = ensureGeminiFunctionCallThoughtSignatures(injectedBody)
 
+	// gemini-3.8-flash 家族收敛到 -tiered 后，档位必须由 thinkingLevel 承载：
+	// 改写 minimal/none、并继承旧后缀隐含档位（其余模型不受影响）。
+	injectedBody = applyAntigravityGemini38FlashThinkingBody(injectedBody, originalModel, mappedModel)
+
 	// 包装请求
 	wrappedBody, err := s.wrapV1InternalRequest(projectID, mappedModel, injectedBody)
 	if err != nil {
