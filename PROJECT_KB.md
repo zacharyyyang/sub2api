@@ -83,6 +83,14 @@ GenUR 是基于 sub2api 部署的自用模型中转平台（多上游模型统�
    - `SUB2API_ANTIGRAVITY_STRIP_PATTERNS` 环境变量（每行一个 Go regexp）可热追加自定义规则。
 2. **请求级单号冷却上限**：`backend/internal/service/antigravity_bare429_scope.go`，限定单个请求内的 429 重试/冷却次数，避免把上游假 429 放大成持续失败。
 
+### 3.6 Anthropic 历史签名清洗（tool_use.signature）
+
+- 新增 `backend/internal/service/anthropic_history_sanitize.go` 的 `stripToolUseSignatures`：在 Anthropic `/v1/messages` 请求体中只删除 `type=tool_use` 块的 `signature` 字段，`thinking` 块的签名保留。Anthropic 只允许 thinking 带 signature，tool_use 上出现即 400（`Extra inputs are not permitted`）。
+- 接入原生 `buildUpstreamRequest`、API-key 明文透传、`buildCountTokensRequest` 及其透传版四条路径；Bedrock / Antigravity / OpenAI 兼容路径不受影响。
+- 条件触发：字节预检同时含 `"tool_use"` 与 `"signature"` 才解析；只有真正删除了字段的消息才重编码，其余字节不变。
+- 背景：Gemini/Antigravity 壳把 Gemini `thoughtSignature` 写到 tool_use 块（`internal/pkg/antigravity/response_transformer.go` 的 `item.Signature = signature`），历史切回真实 Anthropic 模型时报 400。清洗在入站转发前完成，Gemini 续接签名仍在内部链路保留。
+- 版本：`0.2.26-genur.2`（commit `be25ab723`）；2026-12-01 部署到 ECS，旧二进制留存 `bin/server-linux-arm64.bak-0.2.26-genur.1-20261201-150548`。实测：带 tool_use.signature 的 Opus 请求由 400 变为 200，`/v1/models` 401 正常。
+
 ### 3.5 Qoder 与 Superagent
 
 - Qoder 原生平台用 Go 内置 WASM 运行时签名（`github.com/tetratelabs/wazero`），见 `backend/internal/service/qoder_wasm_bridge.go` / `backend/internal/service/qoder_wasm_signer.go`；不依赖外部 Node/WASM 进程。
