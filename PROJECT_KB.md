@@ -7,10 +7,10 @@
 
 ## 0. 本版核实基线
 
-本版于 2026-11-30 对照以下真实文件核实（非猜测）：
+本版于 2026-12-04 对照以下真实文件核实（非猜测）：
 
 - `backend/go.mod` → `go 1.27.4`
-- `backend/cmd/server/VERSION` → `0.2.26-genur.3`
+- `backend/cmd/server/VERSION` → `0.2.27-genur.1`
 - `backend/internal/domain/platforms.go` / `constants.go`
 - `backend/migrations/`（最大编号 `252`）
 - `backend/internal/pkg/antigravity/upstream_trigger_filter.go`
@@ -26,9 +26,9 @@ GenUR 是基于 sub2api 部署的自用模型中转平台（多上游模型统�
 
 | 项 | 当前值 |
 | --- | --- |
-| 上游 | [Wei-Shaw/sub2api](https://github.com/Wei-Shaw/sub2api)，已合入 `v0.2.26`（merge 提交 `eec0c81a0`） |
+| 上游 | [Wei-Shaw/sub2api](https://github.com/Wei-Shaw/sub2api)，已合入 `v0.2.27`（tag `4f41f253f`，merge 提交见 §3.8） |
 | fork | `zacharyyyang/sub2api`（origin）；upstream 指向 `wei-shaw/sub2api` |
-| 版本 | `backend/cmd/server/VERSION` = `0.2.26-genur.4` |
+| 版本 | `backend/cmd/server/VERSION` = `0.2.27-genur.1` |
 | 后端 | Go 1.27.4、Ent ORM、Gin、PostgreSQL、Redis |
 | 前端 | Vue 3 + pnpm；构建产物进 `backend/internal/web/dist` 供 `-tags=embed` 内嵌 |
 | 生产 | 阿里云香港 ECS `genoptima-ecs-hk`，域名 `ur.gen-optima.ai` |
@@ -112,6 +112,14 @@ GenUR 是基于 sub2api 部署的自用模型中转平台（多上游模型统�
 - scoped admin：路由已登记进 `adminaccess/catalog.go` 的 `dashboard.read`，受限密钥沿用既有报表读权限。
 - 前端：`UsageView.vue` 新增「Key 模型分布」懒挂载 Tab，组件 `ApiKeyModelBreakdown.vue` 支持模型口径/上限切换、展开折叠、排序、下钻回填筛选、截断提示与带 BOM 的 CSV 导出。
 
+### 3.8 上游 v0.2.27 合并要点（2026-12-04）
+
+- 上游 tag `v0.2.27` = `4f41f253f4422753ce7ba16f7ad7ab5d0bdf05e5`（`chore: release v0.2.27`），已在独立分支 `merge/upstream-v0.2.27` 合入；本轮未合并 `main`、未推送、未部署。
+- **Gemini 4 Argon/Carbon 正式价恢复**：上游 `e141954af` 把两者从促销价 `$2/$10/$0.10` 恢复为正式价 `$4/$20/$0.20`（Priority 1.8×，即 `7.2e-6 / 36e-6 / 0.36e-6`）。`billing_service.go` 的内置 fallback 与 `backend/resources/model-pricing/model_prices_and_context_window.json` 同步为新价；fork 的 `gemini-4-neon` fallback 仍保留，但价格同步为 Carbon 新档（`$4/$20/$0.20`）。CNY 换算路径不变：USD 目录价 × 生效汇率（`CurrentUSDToCNYRate`），汇率未配置时按 1 计；`genur_cny_pricing_merge_test.go` 用 7.2 汇率回归了三条模型的 CNY 金额。
+- **中段 system 消息原位保留**：上游 `8a1ca956f` 让首条 model 轮之后的 `{role:"system"}` 消息不再进 `systemInstruction`，而是留在会话原位（包 `<system-reminder>`）以保住 prompt 前缀缓存。fork 在 `buildContents` 新增 `neutralizeNoticeParts`，对中段 system 通知同样应用 `NeutralizeSystemIdentity`（含句首身份改写与触发句剥离），否则 fake-429 触发句会因位置变化绕过过滤；回归见 `mid_system_fake429_test.go`。首条 model 之前的 system 消息仍走 `systemInstruction`（历史行为）。
+- 上游同批包含：内容审核豁免与同步前置拦截、Retry-After 上限与冷却修正、OpenAI Codex/WS 桥接修复、Gemini tool schema 仅保留 Vertex Schema 字段、渠道定价同步纳入 Antigravity 映射的 Gemini 模型（`ListModelNamesForPlatform`）、依赖 `golang.org/x/image v0.45.0`。Go `1.27.4` 与 Dockerfile/CI 断言未动。
+- 合并测试适配：`apicompat` 上游新增的「low effort 不启用 thinking」断言与 fork 语义（所有非空 effort 都开 thinking）冲突，按 fork 语义改为保留 low 的 thinking；`TestBillingService_Gemini4ArgonThinkingTierFallbacksAreBillable` 的期望价更新为正式价。二者均不改 fork 行为。
+
 ### 3.5 Qoder 与 Superagent
 
 - Qoder 原生平台用 Go 内置 WASM 运行时签名（`github.com/tetratelabs/wazero`），见 `backend/internal/service/qoder_wasm_bridge.go` / `backend/internal/service/qoder_wasm_signer.go`；不依赖外部 Node/WASM 进程。
@@ -133,6 +141,7 @@ GenUR 是基于 sub2api 部署的自用模型中转平台（多上游模型统�
    - 分组号池按 sticky / 优先级 / 负载 / LRU 调度，而非按剩余额度均摊；
    - WB（CodeBuddy CLI）共享端口池硬上限 4 个，超限时 CLI 以 0 字节退出且 `rc=0`、无 stderr；fork 已改为父进程预申请端口（`backend/internal/service/wb_cli_runner.go`），但外部进程仍有抢占窗口。
 11. **中转“降智”排查序**：实际命中的上游 model → `reasoning.effort` 是否透传 → 协议转换损耗 → 机房 IP 风控。不要先改提示词或模型映射。
+12. **中段 system 消息已不在 systemInstruction（v0.2.27 起）**：Claude Code 工具循环里后追加的 `{role:"system"}` 通知由 `buildContents` 保留在会话原位并包 `<system-reminder>`。任何新增或修改 fake-429 过滤时，必须同时覆盖这条 `neutralizeNoticeParts` 路径——只改 `buildSystemInstruction` 会漏掉中段触发句（`mid_system_fake429_test.go` 守护）。
 
 ## 5. 当前挂账与技术债索引
 
