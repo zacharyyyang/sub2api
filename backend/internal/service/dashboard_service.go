@@ -416,6 +416,14 @@ func (s *DashboardService) GetUserBreakdownStats(ctx context.Context, startTime,
 	return stats, nil
 }
 
+func (s *DashboardService) GetAPIKeyModelBreakdown(ctx context.Context, startTime, endTime time.Time, filters usagestats.UsageLogFilters, modelSource, sortBy string, limit int) (*usagestats.APIKeyModelBreakdownResult, error) {
+	result, err := s.usageRepo.GetAPIKeyModelBreakdown(ctx, startTime, endTime, filters, modelSource, sortBy, limit)
+	if err != nil {
+		return nil, fmt.Errorf("get api key model breakdown: %w", err)
+	}
+	return result, nil
+}
+
 func (s *DashboardService) GetBatchUserUsageStats(ctx context.Context, userIDs []int64, startTime, endTime time.Time) (map[int64]*usagestats.BatchUserUsageStats, error) {
 	stats, err := s.usageRepo.GetBatchUserUsageStats(ctx, userIDs, startTime, endTime)
 	if err != nil {

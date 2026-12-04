@@ -122,19 +122,24 @@ const AppLayoutStub = { template: '<div><slot /></div>' }
 const UsageFiltersStub = defineComponent({
   setup(_, { expose }) {
     const userKeyword = ref('')
+    const apiKeyKeyword = ref('')
     let userSearchRevision = 0
     const setUserKeyword = (email: string) => {
       userSearchRevision += 1
       userKeyword.value = email
     }
+    const setApiKeyKeyword = (name: string) => {
+      apiKeyKeyword.value = name
+    }
     expose({
       getUserSearchRevision: () => userSearchRevision,
       setUserKeyword,
+      setApiKeyKeyword,
       simulateUserInput: setUserKeyword,
     })
-    return { userKeyword }
+    return { userKeyword, apiKeyKeyword }
   },
-  template: '<div><span data-test="user-filter-label">{{ userKeyword }}</span><slot name="after-reset" /></div>',
+  template: '<div><span data-test="user-filter-label">{{ userKeyword }}</span><span data-test="api-key-filter-label">{{ apiKeyKeyword }}</span><slot name="after-reset" /></div>',
 })
 const UsageTableStub = {
   props: ['columns'],
@@ -144,6 +149,23 @@ const UsageTableStub = {
 const UserTokenRankingStub = {
   emits: ['select-user'],
   template: '<div data-test="ranking"><button class="pick-user" @click="$emit(\'select-user\', 5, \'rank@test.com\')">pick</button></div>',
+}
+const ApiKeyModelBreakdownStub = {
+  props: ['startDate', 'endDate', 'filters', 'model'],
+  emits: ['select-key'],
+  data() {
+    return { reloadCalls: 0 }
+  },
+  methods: {
+    reload() {
+      this.reloadCalls += 1
+    },
+  },
+  template: `<div data-test="key-model-breakdown" :data-filters="JSON.stringify(filters)" :data-model="model || ''" :data-start="startDate" :data-end="endDate">
+    <button class="pick-key" @click="$emit('select-key', { apiKeyId: 11, apiKeyName: 'key-eleven', userId: 7, userEmail: 'seven@test.com', model: 'model-a' })">pick</button>
+    <button class="pick-deleted-key" @click="$emit('select-key', { apiKeyId: 12, apiKeyName: '', userId: 0, userEmail: '' })">pick deleted</button>
+    <span class="reload-count">{{ reloadCalls }}</span>
+  </div>`,
 }
 const ModelDistributionChartStub = {
   props: ['metric'],
@@ -174,6 +196,7 @@ const mountRouteFilteredUsageView = () => mount(UsageView, {
     DateRangePicker: true, Icon: true, TokenUsageTrend: true,
     ModelDistributionChart: true, GroupDistributionChart: true,
     EndpointDistributionChart: true, UserTokenRanking: true,
+    ApiKeyModelBreakdown: ApiKeyModelBreakdownStub,
   } },
 })
 
@@ -762,7 +785,7 @@ describe('admin UsageView ranking tab', () => {
     expect(wrapper.find('[data-test="ranking"]').exists()).toBe(false)
 
     const tabs = wrapper.findAll('[data-testid="usage-detail-tab"]')
-    expect(tabs).toHaveLength(3)
+    expect(tabs).toHaveLength(4)
     await tabs[2].trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-test="ranking"]').exists()).toBe(true)
@@ -844,4 +867,133 @@ describe('admin UsageView model audit export', () => {
 		expect(row.slice(5, 9)).toEqual(['gpt-5.6-sol', 'gpt-5.5', 'gpt-5.4', 'Yes'])
 		expect(saveAs).toHaveBeenCalledTimes(1)
 	})
+})
+
+describe('admin UsageView Key × Model tab', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    Object.keys(routeQuery).forEach((key) => delete routeQuery[key])
+    list.mockReset().mockResolvedValue({ items: [], total: 0, pages: 0 })
+    getStats.mockReset().mockResolvedValue({
+      total_requests: 0,
+      total_input_tokens: 0,
+      total_output_tokens: 0,
+      total_cache_tokens: 0,
+      total_tokens: 0,
+      total_cost: 0,
+      total_actual_cost: 0,
+      average_duration_ms: 0,
+    })
+    getSnapshotV2.mockReset().mockResolvedValue({ trend: [], models: [], groups: [] })
+    getModelStats.mockReset().mockResolvedValue({ models: [] })
+    getById.mockReset()
+  })
+
+  afterEach(() => {
+    Object.keys(routeQuery).forEach((key) => delete routeQuery[key])
+    vi.useRealTimers()
+  })
+
+  const openKeyModelTab = async (wrapper: ReturnType<typeof mountRouteFilteredUsageView>) => {
+    const tab = wrapper
+      .findAll('[data-testid="usage-detail-tab"]')
+      .find((candidate) => candidate.text().includes('usage.tabs.keyModels'))
+    expect(tab).toBeTruthy()
+    await tab!.trigger('click')
+    await flushPromises()
+  }
+
+  it('lazily mounts the Key × Model tab only after it is opened', async () => {
+    const wrapper = mountRouteFilteredUsageView()
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="key-model-breakdown"]').exists()).toBe(false)
+
+    await openKeyModelTab(wrapper)
+
+    expect(wrapper.find('[data-test="key-model-breakdown"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="key-model-breakdown"]').attributes('data-start')).toBeTruthy()
+    expect(wrapper.find('[data-test="key-model-breakdown"]').attributes('data-end')).toBeTruthy()
+  })
+
+  it('passes the full shared filter set and model filter to the breakdown', async () => {
+    const wrapper = mountRouteFilteredUsageView()
+    await flushPromises()
+    await openKeyModelTab(wrapper)
+
+    ;(wrapper.vm as any).filters.api_key_id = 8
+    ;(wrapper.vm as any).filters.billing_mode = 'token'
+    ;(wrapper.vm as any).filters.upstream_model_mismatch = true
+    ;(wrapper.vm as any).filters.model = 'claude-x'
+    ;(wrapper.vm as any).applyFilters()
+    await flushPromises()
+
+    const stub = wrapper.find('[data-test="key-model-breakdown"]')
+    const filters = JSON.parse(stub.attributes('data-filters'))
+    expect(filters).toMatchObject({
+      api_key_id: 8,
+      billing_mode: 'token',
+      upstream_model_mismatch: true,
+    })
+    expect(stub.attributes('data-model')).toBe('claude-x')
+    expect(stub.attributes('data-start')).toBe((wrapper.vm as any).startDate)
+    expect(stub.attributes('data-end')).toBe((wrapper.vm as any).endDate)
+  })
+
+  it('refreshes the mounted breakdown when the page refresh button runs', async () => {
+    const wrapper = mountRouteFilteredUsageView()
+    await flushPromises()
+    await openKeyModelTab(wrapper)
+
+    expect(wrapper.find('.reload-count').text()).toBe('0')
+    ;(wrapper.vm as any).refreshData()
+    await flushPromises()
+    expect(wrapper.find('.reload-count').text()).toBe('1')
+  })
+
+  it('drills down from a key/model row into usage filters and the usage tab', async () => {
+    const wrapper = mountRouteFilteredUsageView()
+    await flushPromises()
+    await openKeyModelTab(wrapper)
+
+    list.mockClear()
+    await wrapper.find('[data-test="key-model-breakdown"] .pick-key').trigger('click')
+    await flushPromises()
+
+    expect((wrapper.vm as any).filters.api_key_id).toBe(11)
+    expect((wrapper.vm as any).filters.user_id).toBe(7)
+    expect((wrapper.vm as any).filters.model).toBe('model-a')
+    expect(wrapper.find('[data-test="user-filter-label"]').text()).toBe('seven@test.com')
+    expect(wrapper.find('[data-test="api-key-filter-label"]').text()).toBe('key-eleven')
+    expect(list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ api_key_id: 11, user_id: 7, model: 'model-a' }),
+      expect.anything()
+    )
+  })
+
+  it('clears the stale model filter and refreshes keyword labels when the drill-down has no name', async () => {
+    const wrapper = mountRouteFilteredUsageView()
+    await flushPromises()
+    await openKeyModelTab(wrapper)
+
+    const filtersStub = wrapper.findComponent(UsageFiltersStub).vm as any
+    filtersStub.setUserKeyword('stale@test.com')
+    filtersStub.setApiKeyKeyword('stale-key')
+    ;(wrapper.vm as any).filters.model = 'old-model'
+    await flushPromises()
+
+    list.mockClear()
+    await wrapper.find('.pick-deleted-key').trigger('click')
+    await flushPromises()
+
+    // Key 行/非 requested 口径下钻：旧模型筛选必须清空
+    expect((wrapper.vm as any).filters.model).toBeUndefined()
+    // 名称/邮箱为空也要刷新输入框，禁止残留旧搜索词
+    expect(wrapper.find('[data-test="user-filter-label"]').text()).toBe('')
+    expect(wrapper.find('[data-test="api-key-filter-label"]').text()).toBe('#12')
+    expect(list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ api_key_id: 12 }),
+      expect.anything()
+    )
+  })
 })

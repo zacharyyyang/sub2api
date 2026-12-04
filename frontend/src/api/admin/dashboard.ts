@@ -332,6 +332,84 @@ export async function getBatchApiKeysUsage(
   return data
 }
 
+export interface APIKeyModelBreakdownModel {
+  model: string
+  requests: number
+  input_tokens: number
+  output_tokens: number
+  cache_creation_tokens: number
+  cache_read_tokens: number
+  total_tokens: number
+  cost: number
+  actual_cost: number
+  account_cost: number
+}
+
+export interface APIKeyModelBreakdownItem {
+  api_key_id: number
+  api_key_name: string
+  api_key_deleted: boolean
+  user_id: number
+  user_email: string
+  user_deleted: boolean
+  model_count: number
+  requests: number
+  input_tokens: number
+  output_tokens: number
+  cache_creation_tokens: number
+  cache_read_tokens: number
+  total_tokens: number
+  cost: number
+  actual_cost: number
+  account_cost: number
+  models: APIKeyModelBreakdownModel[]
+}
+
+export interface APIKeyModelBreakdownParams {
+  start_date?: string
+  end_date?: string
+  timezone?: string
+  model_source?: 'requested' | 'upstream' | 'mapping'
+  user_id?: number
+  api_key_id?: number
+  account_id?: number
+  group_id?: number
+  model?: string
+  request_type?: UsageRequestType
+  stream?: boolean
+  native_compaction_v2?: boolean | null
+  billing_type?: number | null
+  billing_mode?: string
+  upstream_model_mismatch?: boolean
+  sort_by?: 'actual_cost' | 'account_cost' | 'cost' | 'total_tokens' | 'requests'
+  limit?: number
+}
+
+export interface APIKeyModelBreakdownResponse {
+  keys: APIKeyModelBreakdownItem[]
+  total_keys: number
+  truncated: boolean
+  start_date: string
+  end_date: string
+  model_source: 'requested' | 'upstream' | 'mapping'
+  sort_by: string
+  limit: number
+}
+
+/**
+ * Get per-API-key × model usage breakdown.
+ * Invalid params are rejected by the backend with 400 (no silent defaults).
+ */
+export async function getAPIKeyModelBreakdown(
+  params: APIKeyModelBreakdownParams
+): Promise<APIKeyModelBreakdownResponse> {
+  const { data } = await apiClient.get<APIKeyModelBreakdownResponse>(
+    '/admin/dashboard/api-key-model-breakdown',
+    { params }
+  )
+  return data
+}
+
 export const dashboardAPI = {
   getStats,
   getRealtimeMetrics,
@@ -339,6 +417,7 @@ export const dashboardAPI = {
   getModelStats,
   getGroupStats,
   getSnapshotV2,
+  getAPIKeyModelBreakdown,
   getApiKeyUsageTrend,
   getUserUsageTrend,
   getUserSpendingRanking,

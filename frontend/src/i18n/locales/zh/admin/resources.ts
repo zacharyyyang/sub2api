@@ -574,6 +574,54 @@ export default {
           cost: '费用'
         }
       },
+      keyModelBreakdown: {
+        subtitle: '按当前筛选与时间范围统计每个 API Key 下的模型用量',
+        modelSource: {
+          requested: '请求模型',
+          upstream: '上游模型',
+          mapping: '模型映射'
+        },
+        expandAll: '全部展开',
+        collapseAll: '全部折叠',
+        exportCsv: '导出 CSV',
+        deletedKey: '已删除密钥 #{id}',
+        deletedUser: '已删除用户 #{id}',
+        unknownUser: '未知用户',
+        unknownModel: '未知模型',
+        deletedBadge: '已删除',
+        keyRowHint: '点击查看该 Key 的用量明细',
+        modelRowHint: '点击查看该 Key 下此模型的用量明细',
+        retry: '重试',
+        empty: '暂无 Key 模型用量',
+        loadFailed: '加载 Key 模型分布失败',
+        truncated: '已截断：仅显示 {shown} / {total} 个 Key，可调大上限或缩小筛选条件',
+        columns: {
+          key: 'API Key',
+          modelCount: '模型数',
+          requests: '请求数',
+          inputTokens: '输入 Token',
+          outputTokens: '输出 Token',
+          cacheTokens: '缓存 Token',
+          totalTokens: '总 Token',
+          actualCost: '实扣 (¥)',
+          accountCost: '账号成本 (¥)',
+          cost: '标准价 (¥)'
+        },
+        csv: {
+          keyId: 'Key ID',
+          keyName: 'Key 名称',
+          user: '用户',
+          model: '模型',
+          requests: '请求数',
+          inputTokens: '输入 Token',
+          outputTokens: '输出 Token',
+          cacheTokens: '缓存 Token',
+          totalTokens: '总 Token',
+          actualCost: '实扣(¥)',
+          accountCost: '账号成本(¥)',
+          cost: '标准价(¥)'
+        }
+      },
       cleanup: {
         button: '清理',
         title: '清理使用记录',

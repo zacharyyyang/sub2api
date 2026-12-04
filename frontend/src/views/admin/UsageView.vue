@@ -79,7 +79,7 @@
 
         <UsageFilters v-model="filters" ref="usageFiltersRef" flat :mode="activeTab" class="border-b border-gray-100 dark:border-dark-700/50" :start-date="startDate" :end-date="endDate" :exporting="exporting" :model-options="modelNameOptions" @change="applyFilters" @refresh="refreshData" @reset="resetFilters" @cleanup="openCleanupDialog" @export="exportToExcel">
           <template #after-reset>
-            <div v-if="activeTab !== 'ranking'" class="relative" ref="columnDropdownRef">
+            <div v-if="activeTab !== 'ranking' && activeTab !== 'keyModels'" class="relative" ref="columnDropdownRef">
               <button
                 data-testid="usage-column-settings"
                 @click="showColumnDropdown = !showColumnDropdown"
@@ -156,6 +156,17 @@
             @select-user="handleRankingSelectUser"
           />
         </div>
+        <!-- 懒挂载：首次切到该 tab 才请求 Key × 模型汇总，之后随筛选与刷新联动 -->
+        <div v-if="keyModelsMounted" v-show="activeTab === 'keyModels'" class="overflow-hidden rounded-b-2xl">
+          <ApiKeyModelBreakdown
+            ref="keyModelsRef"
+            :start-date="startDate"
+            :end-date="endDate"
+            :filters="keyModelBreakdownFilters"
+            :model="filters.model"
+            @select-key="handleKeyModelSelect"
+          />
+        </div>
       </div>
       <OpsErrorDetailModal v-model:show="showErrorModal" :error-id="selectedErrorId" :error-type="'request'" />
     </div>
@@ -190,6 +201,7 @@ import AppLayout from '@/components/layout/AppLayout.vue'; import Pagination fro
 import UsageStatsCards from '@/components/admin/usage/UsageStatsCards.vue'; import UsageFilters from '@/components/admin/usage/UsageFilters.vue'
 import UsageTable from '@/components/admin/usage/UsageTable.vue'; import UsageExportProgress from '@/components/admin/usage/UsageExportProgress.vue'
 import UserTokenRanking from '@/components/admin/usage/UserTokenRanking.vue'
+import ApiKeyModelBreakdown from '@/components/admin/usage/ApiKeyModelBreakdown.vue'
 import UsageCleanupDialog from '@/components/admin/usage/UsageCleanupDialog.vue'
 import UserBalanceHistoryModal from '@/components/admin/user/UserBalanceHistoryModal.vue'
 import OpsErrorLogTable from '@/views/admin/ops/components/OpsErrorLogTable.vue'
@@ -243,6 +255,22 @@ const breakdownFilters = computed(() => {
   return f
 })
 
+// Key × 模型分布使用与 /admin/usage 筛选区一致的完整条件集（含 billing_mode 与上游模型审计）。
+const keyModelBreakdownFilters = computed(() => {
+  const f: Record<string, any> = {}
+  if (filters.value.user_id) f.user_id = filters.value.user_id
+  if (filters.value.api_key_id) f.api_key_id = filters.value.api_key_id
+  if (filters.value.account_id) f.account_id = filters.value.account_id
+  if (filters.value.group_id) f.group_id = filters.value.group_id
+  if (filters.value.request_type != null) f.request_type = filters.value.request_type
+  else if (filters.value.stream != null) f.stream = filters.value.stream
+  if (filters.value.native_compaction_v2 != null) f.native_compaction_v2 = filters.value.native_compaction_v2
+  if (filters.value.billing_type != null) f.billing_type = filters.value.billing_type
+  if (filters.value.billing_mode) f.billing_mode = filters.value.billing_mode
+  if (filters.value.upstream_model_mismatch != null) f.upstream_model_mismatch = filters.value.upstream_model_mismatch
+  return f
+})
+
 const modelNameOptions = computed(() =>
   Array.from(new Set(requestedModelStats.value.map((m) => m.model).filter(Boolean))).sort()
 )
@@ -262,6 +290,24 @@ const handleUserClick = async (userId: number) => {
 const handleRankingSelectUser = (userId: number, email: string) => {
   filters.value = { ...filters.value, user_id: userId }
   usageFiltersRef.value?.setUserKeyword?.(email || '')
+  activeTab.value = 'usage'
+  applyFilters()
+}
+
+// Drill down from the Key × model breakdown: apply the key (and model, when
+// the model row was clicked) to the shared usage filters and switch back to
+// the usage-detail tab so the drill-down is visible.
+const handleKeyModelSelect = (payload: { apiKeyId: number; apiKeyName: string; userId: number; userEmail: string; model?: string }) => {
+  filters.value = {
+    ...filters.value,
+    api_key_id: payload.apiKeyId,
+    ...(payload.userId > 0 ? { user_id: payload.userId } : {}),
+    // 只有 requested 口径的模型明细才带 model；Key 行/上游/映射下钻必须清掉旧模型筛选
+    model: payload.model || undefined,
+  }
+  // 关键词框必须每次下钻都刷新：名称为空时用 #id/空串覆盖旧搜索词，禁止残留
+  usageFiltersRef.value?.setUserKeyword?.(payload.userEmail || '')
+  usageFiltersRef.value?.setApiKeyKeyword?.(payload.apiKeyName || `#${payload.apiKeyId}`)
   activeTab.value = 'usage'
   applyFilters()
 }
@@ -529,6 +575,7 @@ const refreshData = () => {
   loadChartData()
   if (activeTab.value === 'errors') loadAdminErrors()
   if (rankingMounted.value) rankingRef.value?.reload()
+  if (keyModelsMounted.value) keyModelsRef.value?.reload()
 }
 const resetFilters = () => {
   const range = getLast24HoursRangeDates()
@@ -774,21 +821,25 @@ const loadSavedColumns = () => {
 }
 
 // Detail tabs
-type DetailTab = 'usage' | 'errors' | 'ranking'
+type DetailTab = 'usage' | 'errors' | 'ranking' | 'keyModels'
 const activeTab = ref<DetailTab>('usage')
 const detailTabs = computed(() => [
   { key: 'usage' as const, label: t('usage.tabs.usage'), icon: 'document' as const },
   { key: 'errors' as const, label: t('usage.tabs.errors'), icon: 'exclamationTriangle' as const },
   { key: 'ranking' as const, label: t('usage.tabs.ranking'), icon: 'chart' as const },
+  { key: 'keyModels' as const, label: t('usage.tabs.keyModels'), icon: 'chart' as const },
 ])
 const usageFiltersRef = ref<InstanceType<typeof UsageFilters> | null>(null)
 const rankingMounted = ref(false)
 const rankingRef = ref<InstanceType<typeof UserTokenRanking> | null>(null)
+const keyModelsMounted = ref(false)
+const keyModelsRef = ref<InstanceType<typeof ApiKeyModelBreakdown> | null>(null)
 
 const switchTab = (tab: DetailTab) => {
   activeTab.value = tab
   if (tab === 'errors' && errRows.value.length === 0) loadAdminErrors()
   if (tab === 'ranking') rankingMounted.value = true
+  if (tab === 'keyModels') keyModelsMounted.value = true
 }
 
 // Error tab state
