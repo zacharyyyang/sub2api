@@ -114,7 +114,7 @@ GenUR 是基于 sub2api 部署的自用模型中转平台（多上游模型统�
 
 ### 3.8 上游 v0.2.27 合并要点（2026-12-04）
 
-- 上游 tag `v0.2.27` = `4f41f253f4422753ce7ba16f7ad7ab5d0bdf05e5`（`chore: release v0.2.27`），已在独立分支 `merge/upstream-v0.2.27` 合入；本轮未合并 `main`、未推送、未部署。
+- 上游 tag `v0.2.27` = `4f41f253f4422753ce7ba16f7ad7ab5d0bdf05e5`（`chore: release v0.2.27`），已在独立分支 `merge/upstream-v0.2.27` 合入，merge 提交 `82fe75e54`；本轮未合并 `main`、未推送、未部署。
 - **Gemini 4 Argon/Carbon 正式价恢复**：上游 `e141954af` 把两者从促销价 `$2/$10/$0.10` 恢复为正式价 `$4/$20/$0.20`（Priority 1.8×，即 `7.2e-6 / 36e-6 / 0.36e-6`）。`billing_service.go` 的内置 fallback 与 `backend/resources/model-pricing/model_prices_and_context_window.json` 同步为新价；fork 的 `gemini-4-neon` fallback 仍保留，但价格同步为 Carbon 新档（`$4/$20/$0.20`）。CNY 换算路径不变：USD 目录价 × 生效汇率（`CurrentUSDToCNYRate`），汇率未配置时按 1 计；`genur_cny_pricing_merge_test.go` 用 7.2 汇率回归了三条模型的 CNY 金额。
 - **中段 system 消息原位保留**：上游 `8a1ca956f` 让首条 model 轮之后的 `{role:"system"}` 消息不再进 `systemInstruction`，而是留在会话原位（包 `<system-reminder>`）以保住 prompt 前缀缓存。fork 在 `buildContents` 新增 `neutralizeNoticeParts`，对中段 system 通知同样应用 `NeutralizeSystemIdentity`（含句首身份改写与触发句剥离），否则 fake-429 触发句会因位置变化绕过过滤；回归见 `mid_system_fake429_test.go`。首条 model 之前的 system 消息仍走 `systemInstruction`（历史行为）。
 - 上游同批包含：内容审核豁免与同步前置拦截、Retry-After 上限与冷却修正、OpenAI Codex/WS 桥接修复、Gemini tool schema 仅保留 Vertex Schema 字段、渠道定价同步纳入 Antigravity 映射的 Gemini 模型（`ListModelNamesForPlatform`）、依赖 `golang.org/x/image v0.45.0`。Go `1.27.4` 与 Dockerfile/CI 断言未动。
@@ -149,7 +149,7 @@ GenUR 是基于 sub2api 部署的自用模型中转平台（多上游模型统�
 2. **平台登记缺口**：`PlatformWB` / `PlatformQoder` / `PlatformMimo` 未登记进 `platforms.go` 的 `platformList`（后两者仅通过 `IsGroupPlatform` 可用）。
 3. **集成测试缺口**：`test/RTM.md` 已固定行号与用例设计（4 行），但仓库尚无集成测试套件与运行入口。
 4. **备份风险**：生产数据库备份与数据同盘，缺异地副本。
-5. **历史红测基线**：2026-12-04 在 `43c673ecd` 实测 `go test -tags=unit ./...`：`internal/service` 有 7 个既有失败（Bare429 两条、FetchQuota、ParseGateway 两条、OpenAIStreamingPreambleKeepaliveUsesDownstreamIdle、Ollama），其余包全绿；`0.2.26-genur.1` 时记录为 6 个，新增的一条同为历史遗留，与本 fork 改动无关。handler 侧历史失败与 `handler/admin` 编译失败已在此前合并中修复。验收只认“无新增失败”。
+5. **历史红测基线**：2026-12-04 在合并分支与 `main` 基线（`bb47456c`）各跑一次 `go test -tags=unit ./...`，失败集合逐条一致：`internal/service` 6 条（Bare429 两条、FetchQuota、ParseGateway 两条、Ollama），其余包全绿；`0.2.26-genur.4` 记录的 `OpenAIStreamingPreambleKeepaliveUsesDownstreamIdle` 本次两分支均通过。`merge/upstream-v0.2.27` 的适配后重跑同样零新增失败（原本因上游正式价与 fork 语义冲突的 2 条已按本文 §5.7 口径调整）。验收只认“无新增失败”。
 6. **成本倍率待核**：2026-11-30 用量对账发现 `WB Beta` / `WB Alpha` / `无限（Openai协议）` 三个分组在 `deepseek-v4.1-flash-1017` 上 `account_cost` 约为 `actual_cost` 的 6.68 倍，疑为倍率配置问题，待业务核查后修正，不由智能体擅自改生产数据。
 7. **上游合并测试适配口径**：上游新增或 fork 遗留测试若与 fork 语义冲突（Gemini 4 判 Antigravity、消费级单域 429 直切账号、CNY 展示、壳 ID 视图、Gemini 裸名→档位变体），按 fork 语义改测试断言并注明理由，不改 fork 行为；`.github` 内 `go1.27.4` 断言与 `go.mod` 的 `go 1.27.4` 不得随合并变动。
 
