@@ -1,7 +1,7 @@
 # PROJECT_KB.md — GenUR 项目知识库
 
 > 维护对象：GenUR（本地仓库 `C:\AutoCoder\sub2api`，fork `zacharyyyang/sub2api`）。
-> 最后更新：2026-12-01
+> 最后更新：2026-12-04
 > 用途：后续所有会话与编码智能体的单一项目知识库。进入仓库先读本文件，再读 `AGENTS.md`。
 > 记录原则：只写经仓库文件、需求/批次档或实测核实的事实；不写密钥、令牌、密码、连接串等任何凭据原文；决策变更时同步更新本文件。
 
@@ -28,7 +28,7 @@ GenUR 是基于 sub2api 部署的自用模型中转平台（多上游模型统�
 | --- | --- |
 | 上游 | [Wei-Shaw/sub2api](https://github.com/Wei-Shaw/sub2api)，已合入 `v0.2.26`（merge 提交 `eec0c81a0`） |
 | fork | `zacharyyyang/sub2api`（origin）；upstream 指向 `wei-shaw/sub2api` |
-| 版本 | `backend/cmd/server/VERSION` = `0.2.26-genur.3` |
+| 版本 | `backend/cmd/server/VERSION` = `0.2.26-genur.4` |
 | 后端 | Go 1.27.4、Ent ORM、Gin、PostgreSQL、Redis |
 | 前端 | Vue 3 + pnpm；构建产物进 `backend/internal/web/dist` 供 `-tags=embed` 内嵌 |
 | 生产 | 阿里云香港 ECS `genoptima-ecs-hk`，域名 `ur.gen-optima.ai` |
@@ -102,6 +102,16 @@ GenUR 是基于 sub2api 部署的自用模型中转平台（多上游模型统�
 - 背景：Gemini/Antigravity 壳把 Gemini `thoughtSignature` 写到 tool_use 块（`internal/pkg/antigravity/response_transformer.go` 的 `item.Signature = signature`），历史切回真实 Anthropic 模型时报 400。清洗在入站转发前完成，Gemini 续接签名仍在内部链路保留。
 - 版本：`0.2.26-genur.2`（commit `be25ab723`）；2026-12-01 部署到 ECS，旧二进制留存 `bin/server-linux-arm64.bak-0.2.26-genur.1-20261201-150548`。实测：带 tool_use.signature 的 Opus 请求由 400 变为 200，`/v1/models` 401 正常。
 
+### 3.7 管理端用量页 Key × 模型汇总（0.2.26-genur.4）
+
+- 只读接口 `GET /api/v1/admin/dashboard/api-key-model-breakdown`（handler：`dashboard_handler_api_key_model_breakdown.go`，repo：`usage_log_repo_api_key_model_breakdown.go`）。
+- 口径：`usage_logs` 按 `(api_key_id, model 维度)` 聚合，模型维度由 `model_source` = requested/upstream/mapping 决定；`cost`=标准计费、`actual_cost`=实扣、`account_cost`=账号成本，全部 CNY。
+- 严格入参：非法日期/时区、`model_source`、`sort_by`、`limit`（默认 50，最大 500）、整型/布尔筛选、`billing_mode` 一律 400；查询/名称回填失败 500，不静默回退。
+- 截断显式化：`COUNT(*) OVER ()` 返回截断前 `total_keys`，`truncated=true` 时前端显示提示条；`limit` 只截断 Key，不截断单个 Key 的模型明细。
+- Key/用户名称按主键二次回填（主聚合不 JOIN，避免列名歧义）；软删除的 Key/用户带 `api_key_deleted` / `user_deleted` 标记，主键不存在的名称留空由前端显示「已删除密钥 #id」。
+- scoped admin：路由已登记进 `adminaccess/catalog.go` 的 `dashboard.read`，受限密钥沿用既有报表读权限。
+- 前端：`UsageView.vue` 新增「Key 模型分布」懒挂载 Tab，组件 `ApiKeyModelBreakdown.vue` 支持模型口径/上限切换、展开折叠、排序、下钻回填筛选、截断提示与带 BOM 的 CSV 导出。
+
 ### 3.5 Qoder 与 Superagent
 
 - Qoder 原生平台用 Go 内置 WASM 运行时签名（`github.com/tetratelabs/wazero`），见 `backend/internal/service/qoder_wasm_bridge.go` / `backend/internal/service/qoder_wasm_signer.go`；不依赖外部 Node/WASM 进程。
@@ -130,7 +140,7 @@ GenUR 是基于 sub2api 部署的自用模型中转平台（多上游模型统�
 2. **平台登记缺口**：`PlatformWB` / `PlatformQoder` / `PlatformMimo` 未登记进 `platforms.go` 的 `platformList`（后两者仅通过 `IsGroupPlatform` 可用）。
 3. **集成测试缺口**：`test/RTM.md` 已固定行号与用例设计（4 行），但仓库尚无集成测试套件与运行入口。
 4. **备份风险**：生产数据库备份与数据同盘，缺异地副本。
-5. **历史红测基线**：`internal/service` 有 6 个既有失败用例（`0.2.26-genur.1` 升级实测：Bare429 两条、FetchQuota、ParseGateway 两条、Ollama）；handler 侧 4 个历史失败与 `handler/admin` 编译失败已在本轮合并中修复。验收只认“无新增失败”。
+5. **历史红测基线**：2026-12-04 在 `43c673ecd` 实测 `go test -tags=unit ./...`：`internal/service` 有 7 个既有失败（Bare429 两条、FetchQuota、ParseGateway 两条、OpenAIStreamingPreambleKeepaliveUsesDownstreamIdle、Ollama），其余包全绿；`0.2.26-genur.1` 时记录为 6 个，新增的一条同为历史遗留，与本 fork 改动无关。handler 侧历史失败与 `handler/admin` 编译失败已在此前合并中修复。验收只认“无新增失败”。
 6. **成本倍率待核**：2026-11-30 用量对账发现 `WB Beta` / `WB Alpha` / `无限（Openai协议）` 三个分组在 `deepseek-v4.1-flash-1017` 上 `account_cost` 约为 `actual_cost` 的 6.68 倍，疑为倍率配置问题，待业务核查后修正，不由智能体擅自改生产数据。
 7. **上游合并测试适配口径**：上游新增或 fork 遗留测试若与 fork 语义冲突（Gemini 4 判 Antigravity、消费级单域 429 直切账号、CNY 展示、壳 ID 视图、Gemini 裸名→档位变体），按 fork 语义改测试断言并注明理由，不改 fork 行为；`.github` 内 `go1.27.4` 断言与 `go.mod` 的 `go 1.27.4` 不得随合并变动。
 

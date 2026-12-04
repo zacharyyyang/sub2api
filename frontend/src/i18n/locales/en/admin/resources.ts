@@ -577,6 +577,54 @@ export default {
           cost: 'Cost'
         }
       },
+      keyModelBreakdown: {
+        subtitle: 'Per-API-key model usage for the current filters and time range',
+        modelSource: {
+          requested: 'Requested model',
+          upstream: 'Upstream model',
+          mapping: 'Model mapping'
+        },
+        expandAll: 'Expand all',
+        collapseAll: 'Collapse all',
+        exportCsv: 'Export CSV',
+        deletedKey: 'Deleted key #{id}',
+        deletedUser: 'Deleted user #{id}',
+        unknownUser: 'Unknown user',
+        unknownModel: 'Unknown model',
+        deletedBadge: 'Deleted',
+        keyRowHint: "Click to view this key's usage details",
+        modelRowHint: 'Click to view usage details for this model under the key',
+        retry: 'Retry',
+        empty: 'No key model usage',
+        loadFailed: 'Failed to load key model breakdown',
+        truncated: 'Truncated: showing {shown} of {total} keys. Raise the limit or narrow the filters.',
+        columns: {
+          key: 'API Key',
+          modelCount: 'Models',
+          requests: 'Requests',
+          inputTokens: 'Input Tokens',
+          outputTokens: 'Output Tokens',
+          cacheTokens: 'Cache Tokens',
+          totalTokens: 'Total Tokens',
+          actualCost: 'Billed (¥)',
+          accountCost: 'Account Cost (¥)',
+          cost: 'Standard (¥)'
+        },
+        csv: {
+          keyId: 'Key ID',
+          keyName: 'Key Name',
+          user: 'User',
+          model: 'Model',
+          requests: 'Requests',
+          inputTokens: 'Input Tokens',
+          outputTokens: 'Output Tokens',
+          cacheTokens: 'Cache Tokens',
+          totalTokens: 'Total Tokens',
+          actualCost: 'Billed (¥)',
+          accountCost: 'Account Cost (¥)',
+          cost: 'Standard (¥)'
+        }
+      },
       cleanup: {
         button: 'Cleanup',
         title: 'Cleanup Usage Records',
