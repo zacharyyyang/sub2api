@@ -554,12 +554,14 @@ func (s *BillingService) initFallbackPricing() {
 		SupportsCacheBreakdown: false,
 	}, 1.8)
 
-	// Gemini 4 Neon: official rates not published yet; use Carbon-tier fallback
-	// so token-bearing requests are never recorded at $0 until pricing lands.
+	// Gemini 4 Neon (Google AI pricing: $3 input / $15 output / $0.15 cached
+	// input per MTok; Priority is 1.8x). One rate covers every prompt length.
+	// Antigravity's tiers are matched below so unavailable remote pricing never
+	// records token-bearing requests at $0.
 	s.fallbackPrices["gemini-4-neon"] = pricingWithPriorityMultiplier(&ModelPricing{
-		InputPricePerToken:     4e-6,
-		OutputPricePerToken:    20e-6,
-		CacheReadPricePerToken: 0.2e-6,
+		InputPricePerToken:     3e-6,
+		OutputPricePerToken:    15e-6,
+		CacheReadPricePerToken: 0.15e-6,
 		SupportsCacheBreakdown: false,
 	}, 1.8)
 
@@ -1265,7 +1267,7 @@ func (s *BillingService) getFallbackPricing(model string) *ModelPricing {
 	if strings.Contains(modelLower, "gemini-4-hydrogen") || strings.Contains(modelLower, "gemini-4.0-hydrogen") {
 		return s.fallbackPrices["gemini-4-hydrogen"]
 	}
-	// Gemini 4 Neon tiers use the base Neon rate until official pricing lands.
+	// Gemini 4 Neon tiers share the base Neon rate.
 	if strings.Contains(modelLower, "gemini-4-neon") || strings.Contains(modelLower, "gemini-4.0-neon") {
 		return s.fallbackPrices["gemini-4-neon"]
 	}
